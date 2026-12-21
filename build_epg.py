@@ -239,7 +239,7 @@ COUNTRY_ALIASES = {
     "sy": "sy", "syr": "sy", "syria": "sy",
     "ir": "ir", "irn": "ir", "iran": "ir",
     "afg": "af", "afghanistan": "af",
-    "ge": "ge", "geo": "ge", "georgia": "ge",
+    "ge": "ge", "georgia": "ge",
     "az": "az", "aze": "az", "azerbaijan": "az",
     "am": "am", "arm": "am", "armenia": "am",
     "kz": "kz", "kaz": "kz", "kazakhstan": "kz",
@@ -296,6 +296,14 @@ REGIONAL_GROUP_COUNTRIES = [
      ["za", "ng", "gh", "ke", "ug", "tz", "sn", "cm", "ci", "et", "ao", "mz", "zw", "rw", "so", "sd", "cd"]),
     (re.compile(r"\bkurdistan\b", re.IGNORECASE), ["iq", "tr", "ir", "sy"]),
 ]
+
+# Monikansalliset ryhmät, joissa kanavanimen loppupään maakoodi saa ohittaa ryhmän nimen
+MULTI_COUNTRY_GROUP_RE = re.compile(
+    r"(?:australia\s*&\s*new\s+zealand|srbija/crna\s+gora|jordan\s*&\s*palestine|"
+    r"hub\s+premier|international|sport\s+package|music\s+package|"
+    r"arabic|africa|caribbean|latino|gulf|ex-yu)",
+    re.IGNORECASE,
+)
 
 EXTRA_TRAILING_CODES = {"lam", "doc", "af", "car", "krd"}
 ALL_TRAILING_CODES = sorted(set(k for k in COUNTRY_ALIASES if len(k) <= 3) | EXTRA_TRAILING_CODES, key=len, reverse=True)
@@ -986,6 +994,31 @@ def strip_upper_space_prefix(text: str):
     return COUNTRY_ALIASES.get(prefix_lower, ""), rest
 
 
+def extract_group_country(group_title: str, is_arabic_ctx: bool) -> str:
+    if not group_title:
+        return ""
+    gt_clean = SHORT_META_BRACKET_RE.sub(" ", group_title).strip()
+    m_gt_end = TRAILING_COUNTRY_UPPER_RE.search(gt_clean)
+    if m_gt_end:
+        code_low = m_gt_end.group(1).lower()
+        if code_low in COUNTRY_ALIASES and not (is_arabic_ctx and code_low in {"ar", "al"}):
+            return COUNTRY_ALIASES[code_low]
+
+    c, cleaned_group = strip_country_prefix(gt_clean, is_arabic_ctx=is_arabic_ctx)
+    if c:
+        return c
+    m_long = GROUP_COUNTRY_NAME_RE.search(cleaned_group)
+    if m_long:
+        return COUNTRY_ALIASES.get(m_long.group(1).lower(), "")
+    for token in re.split(r"[\s:|\-–—•┃│/\[\]\(\)]+", cleaned_group):
+        t_low = token.lower()
+        if is_arabic_ctx and t_low in {"ar", "al"}:
+            continue
+        if t_low in COUNTRY_ALIASES and (len(t_low) >= 3 or t_low not in AMBIGUOUS_UPPER_WORDS):
+            return COUNTRY_ALIASES[t_low]
+    return ""
+
+
 def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
     """Päättelee M3U-kanavan maan luotettavasti (ml. arabi- ja Afrikka-ryhmät)."""
     if IS_247_RE.search(ch_name):
@@ -1010,7 +1043,13 @@ def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
     if c:
         return c
 
-    # Tarkista kanavan omasta nimestä loppupään maatunniste ennen yleistä alueryhmää (esim. [Africa] -> KE/NG/GH/ZA)
+    is_multi_group = bool(group_title and MULTI_COUNTRY_GROUP_RE.search(group_title))
+    group_country = extract_group_country(group_title, is_arabic_ctx=is_arabic_ctx)
+
+    # Yksittäisen maan ryhmä (esim. India, Russia, News CA) ohittaa nimen lopun harhaanjohtavat sanat (SE, PAN, TT, FR)
+    if group_country and not is_multi_group:
+        return group_country
+
     no_quality = strip_meta_and_quality(ch_name)
     m_trail_br = TRAILING_COUNTRY_BRACKET_RE.search(no_quality)
     if m_trail_br:
@@ -1027,29 +1066,6 @@ def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
                 if not (code_low in AMBIGUOUS_UPPER_WORDS and no_quality.isupper() and len(before.split()) < 2):
                     return COUNTRY_ALIASES.get(code_low, "")
 
-    # Tarkista ryhmän nimi (arabi-kontekstissa estetään vain AR->Argentina ja AL->Albania)
-    if group_title:
-        gt_clean = SHORT_META_BRACKET_RE.sub(" ", group_title).strip()
-        m_gt_end = TRAILING_COUNTRY_UPPER_RE.search(gt_clean)
-        if m_gt_end:
-            code_low = m_gt_end.group(1).lower()
-            if code_low in COUNTRY_ALIASES and not (is_arabic_ctx and code_low in {"ar", "al"}):
-                return COUNTRY_ALIASES[code_low]
-
-        c, cleaned_group = strip_country_prefix(gt_clean, is_arabic_ctx=is_arabic_ctx)
-        if c:
-            return c
-        m_long = GROUP_COUNTRY_NAME_RE.search(cleaned_group)
-        if m_long:
-            return COUNTRY_ALIASES.get(m_long.group(1).lower(), "")
-        for token in re.split(r"[\s:|\-–—•┃│/\[\]\(\)]+", cleaned_group):
-            t_low = token.lower()
-            if is_arabic_ctx and t_low in {"ar", "al"}:
-                continue
-            if t_low in COUNTRY_ALIASES and (len(t_low) >= 3 or t_low not in AMBIGUOUS_UPPER_WORDS):
-                return COUNTRY_ALIASES[t_low]
-
-    # Tarkista kanavan nimestä pitkä maan nimi (esim. "Libya 218", "Sudan Blue Nile", "Palestine News")
     m_ch_long = GROUP_COUNTRY_NAME_RE.search(no_quality)
     if m_ch_long:
         return COUNTRY_ALIASES.get(m_ch_long.group(1).lower(), "")
@@ -1059,7 +1075,7 @@ def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
     if c and not (is_arabic_ctx and c in {"ar", "al"}):
         return c
 
-    return ""
+    return group_country
 
 
 def make_name_signature(
