@@ -515,4 +515,825 @@ def make_name_signature(raw_name: str, expected_country: str = "", allow_space_p
             if not (m_tu.group(1).lower() == "id" and before.lower().endswith("discovery")):
                 cleaned = before
     else:
-        m_tw = TRA
+        m_tw = TRAILING_COUNTRY_WORD_RE.search(cleaned)
+        if m_tw:
+            tw_code = COUNTRY_ALIASES.get(m_tw.group(1).lower(), "")
+            before = cleaned[:m_tw.start()].strip()
+            if tw_code and before and tw_code == expected_country and m_tw.group(1).lower() not in AMBIGUOUS_UPPER_WORDS:
+                cleaned = before
+
+    if allow_space_prefix:
+        prefix_country, rest = strip_upper_space_prefix(cleaned)
+        if prefix_country and (not expected_country or prefix_country == expected_country):
+            cleaned = rest
+
+    folded = fold_text(cleaned)
+    folded = LEAD_NUM_RE.sub("", folded)
+    folded = folded.replace("+", " plus ").replace("&", " ")
+    words = re.findall(r"[^\W_]+", folded)
+    if not words:
+        return "", "", frozenset(), (), False
+
+    norm = "".join(words)
+    digit_sig = tuple(re.findall(r"\d+", norm))
+    has_plus = ("plus" in words) or bool(re.search(r"plus(?:\d|$)", norm))
+
+    core_words = [w for w in words if w not in REGIONAL_AND_FILLER_WORDS]
+    core_joined = "".join(core_words)
+    if len(core_joined) < 3 or core_joined.isdigit():
+        core_words = words
+        core_joined = norm
+
+    core_tokens = frozenset(w for w in core_words if len(w) >= 2 or w.isdigit())
+    return norm, core_joined, core_tokens, digit_sig, has_plus
+
+
+def expand_brand_aliases(country: str, norm: str) -> list:
+    aliases = []
+    if (country, norm) in EXACT_BRAND_ALIASES:
+        aliases.extend(EXACT_BRAND_ALIASES[(country, norm)])
+    if norm.startswith("viasatsport"):
+        aliases.append("vsport" + norm[len("viasatsport"):])
+    elif norm.startswith("viasatfilm"):
+        aliases.append("vfilm" + norm[len("viasatfilm"):])
+    elif norm.startswith("natgeo"):
+        aliases.append("nationalgeographic" + norm[len("natgeo"):])
+    elif norm.startswith("btsport"):
+        aliases.append("tntsports" + norm[len("btsport"):])
+    return aliases
+
+
+def is_programme_expired(stop_attr: str, cutoff_date: str) -> bool:
+    return len(stop_attr) >= 8 and stop_attr[:8].isdigit() and stop_attr[:8] < cutoff_date
+
+
+def urlopen_with_retry(url: str, timeout: int = 60, retries: int = 3, sensitive: bool = False):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    for attempt in range(1, retries + 1):
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except Exception as e:
+            err_text = sanitize_error(e) if sensitive else str(e)
+            if attempt == retries:
+                if sensitive:
+                    raise RuntimeError(f"Lataus epäonnistui {retries} yrityksen jälkeen ({err_text}).") from None
+                raise
+            print(f"Latausyritys {attempt}/{retries} epäonnistui ({err_text}). Yritetään uudelleen 8s kuluttua...")
+            time.sleep(8)
+
+
+def derive_xtream_epg_url(m3u_url: str) -> str:
+    parsed = urllib.parse.urlsplit(m3u_url)
+    if parsed.path.lower().endswith("/get.php"):
+        qs = urllib.parse.parse_qs(parsed.query)
+        if "username" in qs and "password" in qs:
+            new_query = urllib.parse.urlencode({
+                "username": qs["username"][0],
+                "password": qs["password"][0],
+            })
+            new_path = parsed.path[:-len("/get.php")] + "/xmltv.php"
+            return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, new_path, new_query, ""))
+    return ""
+
+
+def load_custom_map():
+    epg_to_targets = {}
+    reserved_targets = set()
+    custom_entries = {}
+
+    if os.path.exists(CUSTOM_MAP_FILE):
+        try:
+            with open(CUSTOM_MAP_FILE, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Virheellinen JSON tiedostossa {CUSTOM_MAP_FILE}: {e}") from e
+
+        if not isinstance(data, dict):
+            raise ValueError(f"{CUSTOM_MAP_FILE} täytyy olla JSON-objekti {{...}}.")
+
+        for m3u_target, epg_id in data.items():
+            if not isinstance(m3u_target, str) or not isinstance(epg_id, str):
+                continue
+            m3u_target = m3u_target.strip()
+            epg_id = epg_id.strip()
+            if m3u_target and epg_id:
+                epg_to_targets.setdefault(epg_id.lower(), set()).add(m3u_target)
+                reserved_targets.add(m3u_target)
+                custom_entries[m3u_target] = epg_id
+        print(f"Ladattu {len(reserved_targets)} manuaalista korjausta ({CUSTOM_MAP_FILE}).")
+
+    return epg_to_targets, reserved_targets, custom_entries
+
+
+def parse_m3u(url: str):
+    """Hakee M3U-listan, suodattaa VOD:it ja otsikkorivit pois, ja indeksoi TV-kanavat."""
+    print("Haetaan M3U-soittolista...")
+    with urlopen_with_retry(url, timeout=60, sensitive=True) as resp:
+        raw = resp.read()
+        if resp.headers.get("Content-Encoding", "").lower() == "gzip" or raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        lines = raw.decode("utf-8-sig", errors="ignore").splitlines()
+
+    by_id_exact = {}
+    by_country_slug = {}
+    by_country_slug_alt = {}
+    by_country_name = {}
+    by_country_name_alt = {}
+    by_name_nocountry = {}
+    all_channels = {}
+    vod_skipped = 0
+    sep_skipped = 0
+
+    pending_extinf = None
+    pending_extgrp = ""
+
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#EXTINF"):
+            pending_extinf = line
+            pending_extgrp = ""
+            continue
+        if line.startswith("#EXTGRP:"):
+            pending_extgrp = line.split(":", 1)[1].strip()
+            continue
+        if line.startswith("#"):
+            continue
+
+        if pending_extinf is not None:
+            if VOD_URL_RE.search(line):
+                vod_skipped += 1
+                pending_extinf = None
+                pending_extgrp = ""
+                continue
+
+            id_match = TVG_ID_RE.search(pending_extinf)
+            tvg_id = id_match.group(1).strip() if id_match else ""
+            if tvg_id.lower() in DUMMY_IDS or URL_SANITIZE_RE.search(tvg_id):
+                tvg_id = ""
+
+            tvg_name_match = TVG_NAME_RE.search(pending_extinf)
+            tvg_name = tvg_name_match.group(1).strip() if tvg_name_match else ""
+
+            group_match = GROUP_TITLE_RE.search(pending_extinf)
+            group_title = group_match.group(1).strip() if group_match else pending_extgrp
+
+            name_match = EXTINF_NAME_RE.match(pending_extinf)
+            if name_match:
+                ch_name = name_match.group(1).strip()
+            elif "," in pending_extinf:
+                ch_name = pending_extinf.rsplit(",", 1)[-1].strip()
+            else:
+                ch_name = tvg_name
+
+            if URL_SANITIZE_RE.search(ch_name):
+                ch_name = tvg_name if not URL_SANITIZE_RE.search(tvg_name) else ""
+
+            # Ohitetaan M3U:n visuaaliset otsikko-/erotinrivit (esim. "-= Finland =-")
+            if ch_name and SEPARATOR_NAME_RE.match(ch_name):
+                sep_skipped += 1
+                pending_extinf = None
+                pending_extgrp = ""
+                continue
+
+            target_id = tvg_id if tvg_id else ch_name
+            if target_id:
+                country = extract_m3u_country(tvg_id, ch_name, group_title)
+                entry = all_channels.setdefault(target_id, {
+                    "name": ch_name or target_id,
+                    "group": group_title or "(Ei ryhmää)",
+                    "country": country,
+                    "aliases": [],
+                    "sigs": [],
+                })
+                if not entry["country"] and country:
+                    entry["country"] = country
+
+                for alias in (ch_name, tvg_name):
+                    if alias and alias not in entry["aliases"]:
+                        entry["aliases"].append(alias)
+
+                eff_country = entry["country"]
+
+                if tvg_id:
+                    by_id_exact.setdefault(tvg_id.lower(), set()).add(target_id)
+                    stripped_id = NUMERIC_ID_PREFIX_RE.sub("", tvg_id).strip().lower()
+                    if stripped_id and stripped_id != tvg_id.lower():
+                        by_id_exact.setdefault(stripped_id, set()).add(target_id)
+                    if "@" in stripped_id:
+                        base_id = stripped_id.split("@", 1)[0].strip()
+                        if base_id:
+                            by_id_exact.setdefault(base_id, set()).add(target_id)
+
+                    id_slug = normalize_id_slug(tvg_id)
+                    if eff_country and id_slug:
+                        by_country_slug.setdefault((eff_country, id_slug), set()).add(target_id)
+                        for b_alias in expand_brand_aliases(eff_country, id_slug):
+                            by_country_slug_alt.setdefault((eff_country, b_alias), set()).add(target_id)
+
+                for candidate_name in (ch_name, tvg_name):
+                    if not candidate_name:
+                        continue
+                    sig_exact = make_name_signature(candidate_name, expected_country=eff_country, allow_space_prefix=False)
+                    sig_stripped = make_name_signature(candidate_name, expected_country=eff_country, allow_space_prefix=True)
+
+                    for sig in (sig_exact, sig_stripped):
+                        if sig[0] and sig not in entry["sigs"]:
+                            entry["sigs"].append(sig)
+
+                    norm_exact = sig_exact[0]
+                    norm_stripped = sig_stripped[0]
+
+                    if eff_country:
+                        if norm_exact:
+                            by_country_name.setdefault((eff_country, norm_exact), set()).add(target_id)
+                            for b_alias in expand_brand_aliases(eff_country, norm_exact):
+                                by_country_name_alt.setdefault((eff_country, b_alias), set()).add(target_id)
+                        if norm_stripped and norm_stripped != norm_exact:
+                            by_country_name_alt.setdefault((eff_country, norm_stripped), set()).add(target_id)
+                            for b_alias in expand_brand_aliases(eff_country, norm_stripped):
+                                by_country_name_alt.setdefault((eff_country, b_alias), set()).add(target_id)
+                    else:
+                        if norm_exact and len(norm_exact) >= 3:
+                            by_name_nocountry.setdefault(norm_exact, set()).add(target_id)
+                            for b_alias in expand_brand_aliases("", norm_exact):
+                                by_name_nocountry.setdefault(b_alias, set()).add(target_id)
+
+            pending_extinf = None
+            pending_extgrp = ""
+
+    print(
+        f"M3U luettu: {len(all_channels)} TV-kanavaa "
+        f"(ohitettiin {vod_skipped} VOD-nimikettä ja {sep_skipped} otsikkoriviä)."
+    )
+    if not all_channels:
+        raise RuntimeError("M3U-listasta ei löytynyt yhtään kanavaa! Keskeytetään, jotta vanha EPG ei tyhjene.")
+
+    return (
+        by_id_exact,
+        by_country_slug,
+        by_country_slug_alt,
+        by_country_name,
+        by_country_name_alt,
+        by_name_nocountry,
+        all_channels,
+    )
+
+
+def download_file(url: str, dest_path: str, timeout: int = 180, sensitive: bool = False):
+    with urlopen_with_retry(url, timeout=timeout, sensitive=sensitive) as resp, open(dest_path, "wb") as out_f:
+        shutil.copyfileobj(resp, out_f, length=IO_BUFFER_BYTES)
+    return os.path.getsize(dest_path) / (1024 * 1024)
+
+
+def build_channel_xml(target_id: str, m3u_aliases: list, display_names: list, icons: list) -> bytes:
+    ch = ET.Element("channel", {"id": target_id})
+    seen = set()
+    for name in m3u_aliases:
+        key = name.lower()
+        if key not in seen:
+            dn = ET.SubElement(ch, "display-name")
+            dn.text = name
+            seen.add(key)
+    for name in display_names:
+        key = name.lower()
+        if key not in seen:
+            dn = ET.SubElement(ch, "display-name")
+            dn.text = name
+            seen.add(key)
+    for src in icons:
+        ET.SubElement(ch, "icon", {"src": src})
+    return ET.tostring(ch, encoding="utf-8") + b"\n"
+
+
+def epg_id_to_name(orig_id: str) -> str:
+    base = EPG_LEADING_TAG_RE.sub("", orig_id.strip())
+    base = EPG_ID_COUNTRY_RE.sub("", base)
+    return re.sub(r"[._\-]+", " ", base).strip()
+
+
+def scan_epg_source(
+    source_name: str,
+    source_rank: int,
+    source_path: str,
+    default_country: str,
+    cutoff_date: str,
+    all_channels: dict,
+    custom_epg_to_targets: dict,
+    reserved_targets: set,
+    m3u_by_id_exact: dict,
+    m3u_by_country_slug: dict,
+    m3u_by_country_slug_alt: dict,
+    m3u_by_country_name: dict,
+    m3u_by_country_name_alt: dict,
+    m3u_by_name_nocountry: dict,
+    global_best: dict,
+    all_meta: dict,
+    is_provider: bool = False,
+):
+    """Kierros 1 yhdelle lähteelle: etsii aktiiviset ehdokkaat ja päivittää globaalin parhaan valinnan."""
+    local_candidates = {}   # target_id -> {orig_id: score_tuple}
+    channel_meta = {}       # orig_id -> (display_names, icons)
+    epg_fuzzy_entries = {}  # orig_id -> (epg_country, [(core_norm, core_tokens, digit_sig, has_plus)])
+    epg_token_index = {}    # (epg_country, token) -> set(orig_id)
+    orig_has_progs = set()
+    seen_custom_epg = set()
+
+    def add_cand(target_id: str, tier: int, subrank: float, orig_id: str):
+        score = (tier, source_rank, subrank)
+        prev_global = global_best.get(target_id)
+        if prev_global is not None and score >= prev_global[0]:
+            return
+        by_orig = local_candidates.setdefault(target_id, {})
+        prev_local = by_orig.get(orig_id)
+        if prev_local is None or score < prev_local:
+            by_orig[orig_id] = score
+
+    with open_xml_stream(source_path) as xml_in:
+        context = ET.iterparse(xml_in, events=("start", "end"))
+        _, root = next(context)
+        depth = 0
+
+        for event, elem in context:
+            if event == "start":
+                depth += 1
+                continue
+
+            if depth == 1:
+                if elem.tag == "channel":
+                    orig_id = elem.attrib.get("id", "").strip()
+                    if orig_id and (is_provider or not DUMMY_EPG_RE.search(orig_id)):
+                        orig_id_lower = orig_id.lower()
+                        epg_country = extract_epg_country(orig_id_lower) or default_country
+                        country_rank = COUNTRY_PRIORITY.get(epg_country, 3)
+
+                        display_names = [
+                            dn.text.strip() for dn in elem.findall("display-name")
+                            if dn.text and dn.text.strip()
+                        ]
+                        icons = [
+                            ic.attrib.get("src", "").strip()
+                            for ic in elem.findall("icon")
+                            if ic.attrib.get("src", "").strip()
+                        ]
+                        channel_meta[orig_id] = (display_names, icons)
+
+                        # Taso 1: Manuaalinen custom_map.json
+                        if orig_id_lower in custom_epg_to_targets:
+                            seen_custom_epg.add(orig_id_lower)
+                            for t_id in custom_epg_to_targets[orig_id_lower]:
+                                add_cand(t_id, 1, 0.0, orig_id)
+
+                        if is_provider:
+                            # Taso 5: Palveluntarjoajan oma tarkka tvg-id (voittaa sumeat arvaukset!)
+                            if orig_id_lower in m3u_by_id_exact:
+                                for t_id in m3u_by_id_exact[orig_id_lower]:
+                                    if t_id not in reserved_targets:
+                                        add_cand(t_id, 5, 0.0, orig_id)
+                        else:
+                            # Taso 2: Tarkka ID-osuma tai normalisoitu ID-slug (esim. 121:yletv1.fi == YLE.TV1.fi)
+                            if orig_id_lower in m3u_by_id_exact:
+                                for t_id in m3u_by_id_exact[orig_id_lower]:
+                                    if t_id not in reserved_targets:
+                                        add_cand(t_id, 2, 0.0, orig_id)
+
+                            epg_slug = normalize_id_slug(orig_id)
+                            if epg_country and epg_slug:
+                                if (epg_country, epg_slug) in m3u_by_country_slug:
+                                    for t_id in m3u_by_country_slug[(epg_country, epg_slug)]:
+                                        if t_id not in reserved_targets:
+                                            add_cand(t_id, 2, 0.1, orig_id)
+                                if (epg_country, epg_slug) in m3u_by_country_slug_alt:
+                                    for t_id in m3u_by_country_slug_alt[(epg_country, epg_slug)]:
+                                        if t_id not in reserved_targets:
+                                            add_cand(t_id, 4, 0.0, orig_id)
+
+                            raw_names = list(display_names)
+                            id_as_name = epg_id_to_name(orig_id)
+                            if id_as_name and id_as_name not in raw_names:
+                                raw_names.append(id_as_name)
+
+                            fuzzy_sigs = []
+                            for dn in raw_names:
+                                norm, core_norm, core_tokens, digit_sig, has_plus = make_name_signature(
+                                    dn, expected_country=epg_country, allow_space_prefix=False
+                                )
+                                if not norm:
+                                    continue
+
+                                # Taso 3: Tarkka maa + nimi
+                                if epg_country and (epg_country, norm) in m3u_by_country_name:
+                                    for t_id in m3u_by_country_name[(epg_country, norm)]:
+                                        if t_id not in reserved_targets:
+                                            add_cand(t_id, 3, 0.0, orig_id)
+
+                                # Taso 4: Brändialias / etuliitteen siivous
+                                if epg_country and (epg_country, norm) in m3u_by_country_name_alt:
+                                    for t_id in m3u_by_country_name_alt[(epg_country, norm)]:
+                                        if t_id not in reserved_targets:
+                                            add_cand(t_id, 4, 0.1, orig_id)
+
+                                # Taso 8: Maaton täsmäosuma (vain vähintään 4 merkkiä tai 24/7)
+                                if norm in m3u_by_name_nocountry and (len(norm) >= 4 or norm.startswith("247")):
+                                    for t_id in m3u_by_name_nocountry[norm]:
+                                        if t_id not in reserved_targets:
+                                            add_cand(t_id, 8, float(country_rank), orig_id)
+
+                                if epg_country and core_norm:
+                                    sig_tuple = (core_norm, core_tokens, digit_sig, has_plus)
+                                    if sig_tuple not in fuzzy_sigs:
+                                        fuzzy_sigs.append(sig_tuple)
+                                        for tok in core_tokens:
+                                            epg_token_index.setdefault((epg_country, tok), set()).add(orig_id)
+
+                            if fuzzy_sigs:
+                                epg_fuzzy_entries[orig_id] = (epg_country, fuzzy_sigs)
+
+                elif elem.tag == "programme":
+                    orig_ch = elem.attrib.get("channel", "").strip()
+                    if orig_ch and orig_ch not in orig_has_progs:
+                        if not is_programme_expired(elem.attrib.get("stop", ""), cutoff_date):
+                            orig_has_progs.add(orig_ch)
+
+                elem.clear()
+                root.clear()
+
+            depth -= 1
+
+    # Hyväksytään tästä lähteestä vain aktiiviset (vähintään 1 ohjelma) paremmat osumat
+    improved = 0
+    for t_id, by_orig in local_candidates.items():
+        active = [(score, orig_id) for orig_id, score in by_orig.items() if orig_id in orig_has_progs]
+        if not active:
+            continue
+        best_score, best_orig = min(active, key=lambda x: x[0])
+        prev = global_best.get(t_id)
+        if prev is None or best_score < prev[0]:
+            global_best[t_id] = (best_score, source_name, best_orig)
+            if best_orig in channel_meta:
+                all_meta[(source_name, best_orig)] = channel_meta[best_orig]
+            improved += 1
+
+    # Tasot 6–7: Ydinnimi ja tiukka sumea haku vain kanaville, joilla ei vielä ole taso 1–5 osumaa
+    if not is_provider and epg_token_index:
+        for t_id, info in all_channels.items():
+            if t_id in reserved_targets or not info["country"] or not info["sigs"]:
+                continue
+            prev = global_best.get(t_id)
+            if prev is not None and prev[0][0] <= 5:
+                continue
+
+            country = info["country"]
+            best_fuzzy = None  # (score, orig_id)
+
+            for _, m3u_core, m3u_tokens, m3u_digits, m3u_plus in info["sigs"]:
+                if len(m3u_core) < 3 or m3u_core.isdigit() or not m3u_tokens:
+                    continue
+
+                cand_origs = set()
+                for tok in m3u_tokens:
+                    cand_origs.update(epg_token_index.get((country, tok), ()))
+
+                for orig_id in cand_origs:
+                    if orig_id not in orig_has_progs:
+                        continue
+                    _, epg_sigs = epg_fuzzy_entries[orig_id]
+                    for epg_core, epg_tokens, epg_digits, epg_plus in epg_sigs:
+                        if epg_digits != m3u_digits or epg_plus != m3u_plus:
+                            continue
+
+                        if m3u_core == epg_core:
+                            score = (6, source_rank, -1.0)
+                        elif len(m3u_core) >= 6 and len(epg_core) >= 6:
+                            extra = epg_tokens - m3u_tokens
+                            if (
+                                len(m3u_tokens) >= 2
+                                and m3u_tokens.issubset(epg_tokens)
+                                and 1 <= len(extra) <= 2
+                                and not (extra & FORBIDDEN_EXTRA_TOKENS)
+                            ):
+                                ratio = len(m3u_tokens) / len(epg_tokens)
+                                score = (7, source_rank, -ratio)
+                            else:
+                                ratio = difflib.SequenceMatcher(None, m3u_core, epg_core).ratio()
+                                if ratio >= 0.91:
+                                    score = (7, source_rank, -ratio)
+                                else:
+                                    continue
+                        else:
+                            continue
+
+                        if best_fuzzy is None or score < best_fuzzy[0]:
+                            best_fuzzy = (score, orig_id)
+
+            if best_fuzzy is not None:
+                b_score, b_orig = best_fuzzy
+                if prev is None or b_score < prev[0]:
+                    global_best[t_id] = (b_score, source_name, b_orig)
+                    if b_orig in channel_meta:
+                        all_meta[(source_name, b_orig)] = channel_meta[b_orig]
+                    improved += 1
+
+    print(f"  [{source_name}] löysi/paransi {improved} kanavaosumaa.")
+    return seen_custom_epg
+
+
+def write_final_epg(
+    output_path: str,
+    cutoff_date: str,
+    global_best: dict,
+    all_meta: dict,
+    all_channels: dict,
+    source_files: dict,
+):
+    """Kierros 2: Kirjoittaa ensin kaikki <channel>-tagit ja suoratoistaa sitten voittaneet ohjelmat."""
+    winners_by_source = {}
+    for t_id, (_, src_name, orig_id) in global_best.items():
+        winners_by_source.setdefault(src_name, {}).setdefault(orig_id, []).append(t_id)
+
+    tmp_output = output_path + ".tmp"
+    prog_count = 0
+
+    try:
+        with (
+            gzip.open(tmp_output, "wb", compresslevel=6) as raw_out,
+            io.BufferedWriter(raw_out, buffer_size=IO_BUFFER_BYTES) as out,
+        ):
+            out.write(b'<?xml version="1.0" encoding="utf-8"?>\n<tv generator-info-name="Nordic1-EPG">\n')
+
+            for t_id in sorted(global_best.keys()):
+                _, src_name, orig_id = global_best[t_id]
+                display_names, icons = all_meta.get((src_name, orig_id), ([], []))
+                aliases = all_channels.get(t_id, {}).get("aliases") or [t_id]
+                out.write(build_channel_xml(t_id, aliases, display_names, icons))
+
+            for src_name, orig_map in winners_by_source.items():
+                src_path = source_files[src_name]
+                src_progs = 0
+                with open_xml_stream(src_path) as xml_in:
+                    context = ET.iterparse(xml_in, events=("start", "end"))
+                    _, root = next(context)
+                    depth = 0
+
+                    for event, elem in context:
+                        if event == "start":
+                            depth += 1
+                            continue
+
+                        if depth == 1:
+                            if elem.tag == "programme":
+                                orig_ch = elem.attrib.get("channel", "").strip()
+                                targets = orig_map.get(orig_ch)
+                                if targets and not is_programme_expired(elem.attrib.get("stop", ""), cutoff_date):
+                                    elem.tail = None
+                                    for t_id in targets:
+                                        elem.attrib["channel"] = t_id
+                                        out.write(ET.tostring(elem, encoding="utf-8") + b"\n")
+                                        src_progs += 1
+
+                            elem.clear()
+                            root.clear()
+
+                        depth -= 1
+
+                prog_count += src_progs
+                print(f"  Kirjoitettu [{src_name}]: {len(orig_map)} lähdekanavaa, {src_progs} ohjelmaa.")
+
+            out.write(b"</tv>\n")
+
+        if prog_count == 0:
+            raise RuntimeError("Yhtään ohjelmatietoa ei kirjoitettu! Vanha EPG säilytetään.")
+
+        out_size_mb = os.path.getsize(tmp_output) / (1024 * 1024)
+        if out_size_mb > MAX_OUTPUT_MB:
+            print(f"Tiedosto {out_size_mb:.1f} Mt > {MAX_OUTPUT_MB} Mt, pakataan uudelleen tasolla 9...")
+            tmp_l9 = output_path + ".l9.tmp"
+            with (
+                gzip.open(tmp_output, "rb") as src_gz,
+                gzip.open(tmp_l9, "wb", compresslevel=9) as dst_gz,
+            ):
+                shutil.copyfileobj(src_gz, dst_gz, length=IO_BUFFER_BYTES)
+            os.replace(tmp_l9, tmp_output)
+            out_size_mb = os.path.getsize(tmp_output) / (1024 * 1024)
+
+        if out_size_mb > MAX_OUTPUT_MB:
+            raise RuntimeError(f"Valmis {output_path} ylittää GitHubin 100 Mt rajan ({out_size_mb:.1f} Mt).")
+
+        os.replace(tmp_output, output_path)
+        return prog_count, out_size_mb
+
+    except Exception:
+        for p in (tmp_output, output_path + ".l9.tmp"):
+            if os.path.exists(p):
+                os.remove(p)
+        raise
+
+
+def write_report(
+    report_path: str,
+    summary_lines: list,
+    real_missing: list,
+    global_best: dict,
+    all_channels: dict,
+):
+    """Kirjoittaa raportin niin, että yhteenveto ja puuttuvat kanavat (Pohjoismaat ensin) ovat alussa."""
+    sorted_missing = sorted(
+        real_missing,
+        key=lambda t_id: (
+            COUNTRY_PRIORITY.get(all_channels[t_id]["country"], 9),
+            all_channels[t_id]["group"].lower(),
+            all_channels[t_id]["name"].lower(),
+        ),
+    )
+
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write("=== YHTEENVETO ===\n")
+        for line in summary_lines:
+            f.write(line + "\n")
+
+        f.write("\n=== PUUTTUVAT VARSINAISET KANAVAT (Pohjoismaat ensin) ===\n")
+        for t_id in sorted_missing:
+            ch = all_channels[t_id]
+            f.write(f"[{ch['group']} | maa={ch['country'] or '-'}] {t_id}  (M3U: {ch['name']})\n")
+
+        f.write("\n=== YHDISTETYT KANAVAT ===\n")
+        for t_id in sorted(global_best.keys()):
+            score, src, orig_id = global_best[t_id]
+            ch = all_channels.get(t_id, {})
+            f.write(f"[Taso {score[0]} | {src}] {t_id} ({ch.get('name', '')}) -> {orig_id}\n")
+
+
+def build_filtered_epg():
+    if not M3U_URL:
+        raise ValueError("M3U_URL puuttuu! Lisää se GitHub Secrets -asetuksiin.")
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y%m%d")
+    custom_epg_to_targets, reserved_targets, custom_entries = load_custom_map()
+    (
+        m3u_by_id_exact,
+        m3u_by_country_slug,
+        m3u_by_country_slug_alt,
+        m3u_by_country_name,
+        m3u_by_country_name_alt,
+        m3u_by_name_nocountry,
+        all_channels,
+    ) = parse_m3u(M3U_URL)
+
+    global_best = {}   # target_id -> (score_tuple, source_name, orig_id)
+    all_meta = {}      # (source_name, orig_id) -> (display_names, icons)
+    source_files = {}  # source_name -> local_path
+    seen_custom_epg = set()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        def fetch_and_scan(
+            source_name: str,
+            source_rank: int,
+            url: str,
+            default_country: str = "",
+            sensitive: bool = False,
+            fatal: bool = False,
+            is_provider: bool = False,
+        ):
+            safe_fname = re.sub(r"[^a-z0-9_]", "_", source_name.lower()) + ".xml"
+            src_path = os.path.join(tmpdir, safe_fname)
+            try:
+                label = "[Palveluntarjoajan EPG]" if sensitive else url
+                print(f"Ladataan lähde ({source_name}): {label}")
+                size_mb = download_file(url, src_path, timeout=180, sensitive=sensitive)
+                print(f"  Ladattu ({size_mb:.1f} Mt), skannataan...")
+                seen_c = scan_epg_source(
+                    source_name=source_name,
+                    source_rank=source_rank,
+                    source_path=src_path,
+                    default_country=default_country,
+                    cutoff_date=cutoff_date,
+                    all_channels=all_channels,
+                    custom_epg_to_targets=custom_epg_to_targets,
+                    reserved_targets=reserved_targets,
+                    m3u_by_id_exact=m3u_by_id_exact,
+                    m3u_by_country_slug=m3u_by_country_slug,
+                    m3u_by_country_slug_alt=m3u_by_country_slug_alt,
+                    m3u_by_country_name=m3u_by_country_name,
+                    m3u_by_country_name_alt=m3u_by_country_name_alt,
+                    m3u_by_name_nocountry=m3u_by_name_nocountry,
+                    global_best=global_best,
+                    all_meta=all_meta,
+                    is_provider=is_provider,
+                )
+                seen_custom_epg.update(seen_c)
+                source_files[source_name] = src_path
+            except Exception as e:
+                err_text = sanitize_error(e) if sensitive else str(e)
+                if os.path.exists(src_path):
+                    os.remove(src_path)
+                if fatal:
+                    raise
+                print(f"  Ohitetaan täydentävä lähde {source_name}: {err_text}")
+
+        # 1. Päälähde: epgshare01
+        fetch_and_scan("epgshare01", 0, EPG_PRIMARY_SOURCE, fatal=True)
+
+        # 2. Täydentävät open-epg.com-lähteet maille, joista puuttuu taso 1–4 tarkkoja osumia
+        need_by_country = {}
+        for t_id, ch in all_channels.items():
+            c = ch["country"]
+            if not c or c not in OPEN_EPG_SOURCES:
+                continue
+            prev = global_best.get(t_id)
+            if prev is not None and prev[0][0] <= 4:
+                continue
+            if IGNORE_MISSING_PATTERN.search(t_id) or IGNORE_MISSING_PATTERN.search(ch["name"]):
+                continue
+            need_by_country[c] = need_by_country.get(c, 0) + 1
+
+        # Lisätään 'us' myös jos listassa on maattomia 24/7-kanavia
+        if any(IS_247_RE.search(ch["name"]) for ch in all_channels.values()):
+            need_by_country.setdefault("us", 1)
+
+        needed_countries = sorted(
+            need_by_country.keys(),
+            key=lambda c: (COUNTRY_PRIORITY.get(c, 9), -need_by_country[c]),
+        )
+        if needed_countries:
+            print(f"\nTäydennetään open-epg.com-lähteistä ({len(needed_countries)} maata): {', '.join(needed_countries)}")
+            for c in needed_countries:
+                fetch_and_scan(f"open-epg:{c}", 1, OPEN_EPG_SOURCES[c], default_country=c, fatal=False)
+
+        # 3. Palveluntarjoajan oma xmltv.php (Taso 5: voittaa sumeat arvaukset ja täyttää loput)
+        provider_epg = derive_xtream_epg_url(M3U_URL)
+        if provider_epg:
+            print("\nSkannataan palveluntarjoajan oma EPG-lähde...")
+            fetch_and_scan("provider", 2, provider_epg, sensitive=True, fatal=False, is_provider=True)
+
+        if not global_best:
+            raise RuntimeError("Yhtään aktiivista EPG-osumaa ei löytynyt! Vanha EPG säilytetään.")
+
+        print("\nKierros 2/2: Kootaan lopullinen epg.xml.gz...")
+        total_progs, out_size_mb = write_final_epg(
+            OUTPUT_FILE, cutoff_date, global_best, all_meta, all_channels, source_files
+        )
+
+    for m3u_target, epg_id in custom_entries.items():
+        if m3u_target not in global_best:
+            if epg_id.lower() in seen_custom_epg:
+                print(f"VAROITUS ({CUSTOM_MAP_FILE}): '{epg_id}' löytyi, mutta sillä ei ollut aktiivisia ohjelmia.")
+            else:
+                print(f"VAROITUS ({CUSTOM_MAP_FILE}): '{epg_id}' (kanavalle '{m3u_target}') ei löytynyt lähteistä.")
+
+    all_missing = sorted(set(all_channels.keys()) - set(global_best.keys()))
+    real_missing = []
+    ignored_count = 0
+    missing_groups = {}
+
+    for t_id in all_missing:
+        ch = all_channels[t_id]
+        if IGNORE_MISSING_PATTERN.search(t_id) or IGNORE_MISSING_PATTERN.search(ch["name"]):
+            ignored_count += 1
+        else:
+            real_missing.append(t_id)
+            missing_groups[ch["group"]] = missing_groups.get(ch["group"], 0) + 1
+
+    tier_counts = {}
+    source_counts = {}
+    for score, src, _ in global_best.values():
+        tier_counts[score[0]] = tier_counts.get(score[0], 0) + 1
+        source_counts[src] = source_counts.get(src, 0) + 1
+
+    total_real = len(all_channels) - ignored_count
+    matched_real = len(set(global_best.keys()) & set(all_channels.keys()))
+    pct = (matched_real / total_real * 100.0) if total_real > 0 else 0.0
+
+    summary_lines = [
+        f"Tiedoston koko: {out_size_mb:.2f} Mt",
+        f"Tallennettu: {len(global_best)} kanavaa ja {total_progs} ohjelmaa (kattavuus varsinaisista: {pct:.1f} %)",
+        f"Ohitettiin {ignored_count} kpl 24/7-, PPV- ja aikuisviihdekanavaa.",
+        f"Ilman EPG-osumaa jäi {len(real_missing)} varsinaista kanavaa.",
+        "Osumat tasoittain (1=custom, 2=ID, 3=maa+nimi, 4=alias, 5=provider-ID, 6=ydinnimi, 7=sumea, 8=maaton):",
+    ]
+    for t in sorted(tier_counts):
+        summary_lines.append(f"  Taso {t}: {tier_counts[t]} kanavaa")
+
+    if missing_groups:
+        summary_lines.append("Eniten puuttuvia kanavia sisältävät ryhmät (Top 15):")
+        for grp, cnt in sorted(missing_groups.items(), key=lambda x: -x[1])[:15]:
+            summary_lines.append(f"  - {grp}: {cnt} kpl")
+
+    write_report(REPORT_FILE, summary_lines, real_missing, global_best, all_channels)
+
+    print("\nValmis!")
+    for line in summary_lines:
+        print(line)
+
+    nordic_missing = [
+        t_id for t_id in real_missing if all_channels[t_id]["country"] in {"fi", "se", "no", "dk"}
+    ]
+    if nordic_missing:
+        print(f"\nPuuttuvat pohjoismaiset kanavat ({len(nordic_missing)} kpl):")
+        for t_id in nordic_missing[:80]:
+            ch = all_channels[t_id]
+            print(f"  - [{ch['group']} | maa={ch['country']}] {t_id}  (M3U: {ch['name']})")
+
+
+if __name__ == "__main__":
+    build_filtered_epg()
