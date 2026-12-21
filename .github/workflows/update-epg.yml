@@ -2,7 +2,6 @@ name: Päivitä Nordic1 EPG
 
 on:
   schedule:
-    # Ajaa joka aamu klo 04:17 UTC (06:17 talviaika / 07:17 kesäaika)
     - cron: "17 4 * * *"
   workflow_dispatch:
 
@@ -16,7 +15,7 @@ concurrency:
 jobs:
   build-epg:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Hae repositorio
         uses: actions/checkout@v4
@@ -32,6 +31,14 @@ jobs:
         env:
           M3U_URL: ${{ secrets.M3U_URL }}
         run: python -u build_epg.py
+
+      - name: Tallenna tarkistusraportti (epg_report.txt)
+        if: always() && hashFiles('epg_report.txt') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: epg-report
+          path: epg_report.txt
+          retention-days: 7
 
       - name: Tarkista ja julkaise epg.xml.gz (epg-data-haaraan)
         env:
