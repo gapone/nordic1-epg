@@ -181,19 +181,38 @@ COUNTRY_ALIASES = {
     "ge": "ge", "georgia": "ge",
     "az": "az", "aze": "az", "azerbaijan": "az",
     "am": "am", "arm": "am", "armenia": "am",
+    "jm": "jm", "jamaica": "jm",
 }
 KNOWN_EPG_COUNTRIES = set(COUNTRY_ALIASES.values())
 SHORT_COUNTRY_CODES = "|".join(sorted((k for k in COUNTRY_ALIASES if len(k) <= 3), key=len, reverse=True))
 LONG_COUNTRY_NAMES = "|".join(sorted((re.escape(k) for k in COUNTRY_ALIASES if len(k) > 3), key=len, reverse=True))
 
-# Sanat, joita ei poisteta nimestä pelkän välilyönnin perusteella
+# Lisäksi yleiset loppupään alue-/koodilyhenteet, jotka siivotaan aina nimivertailusta
+EXTRA_TRAILING_CODES = {"lam", "doc", "afg", "af", "kh", "car", "cub"}
+ALL_TRAILING_CODES = sorted(set(k for k in COUNTRY_ALIASES if len(k) <= 3) | EXTRA_TRAILING_CODES, key=len, reverse=True)
+ALL_TRAILING_UPPER_RE = re.compile(rf"\s+({'|'.join(c.upper() for c in ALL_TRAILING_CODES)})\+?\s*$")
+
 AMBIGUOUS_UPPER_WORDS = {"at", "be", "do", "in", "is", "it", "me", "my", "no", "id", "pa", "ma", "am", "us", "al", "ar", "bo"}
 COUNTRY_PRIORITY = {"fi": 0, "se": 1, "no": 1, "dk": 1, "uk": 2, "us": 2, "de": 3, "nl": 3, "fr": 3, "ca": 4, "ie": 4}
 LATAM_COUNTRIES = {"ar", "cl", "co", "pe", "mx", "uy", "bo", "ec", "ve", "cr", "sv", "pa", "do"}
 
-# Arabi- ja alueelliset ryhmät, joissa "AR" = Arabic (ei Argentiina) ja "Al-" = arabian artikkeli (ei Albania)
-ARABIC_GROUP_RE = re.compile(r"\b(?:arabic|ar\s+north|al-majd|bein|osn|shahid|rotana|mbc|egypt|saudi|qatar|iraq|jordan|lebanon|morocco|algeria|tunisia|syria|kuwait|oman|bahrain)\b", re.IGNORECASE)
-US_LOCAL_GROUP_RE = re.compile(r"\b(?:abc|cbs|nbc|fox|pbs|cw|my\s+local|united\s+states|us\s+local)\b", re.IGNORECASE)
+US_STATE_CODES = {
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL",
+    "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT",
+    "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI",
+    "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "DC", "PR",
+}
+US_STATE_PREFIX_RE = re.compile(r"^([A-Z]{2})(?:-[A-Z]{2})?\s*\|\s*")
+US_GROUP_END_RE = re.compile(r"\bUS$", re.IGNORECASE)
+
+ARABIC_GROUP_RE = re.compile(
+    r"\b(?:arabic|ar\s+north|al-majd|bein|osn|shahid|rotana|mbc|egypt|saudi|qatar|iraq|jordan|lebanon|morocco|algeria|tunisia|syria|kuwait|oman|bahrain)\b",
+    re.IGNORECASE,
+)
+US_LOCAL_GROUP_RE = re.compile(
+    r"\b(?:abc|cbs|nbc|fox|pbs|cw|my\s+local|univision|telemundo|tubi|united\s+states|us\s+local|news\s+us)\b",
+    re.IGNORECASE,
+)
 
 SMALL_CAPS_MAP = {
     "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g",
@@ -253,6 +272,7 @@ EXACT_BRAND_ALIASES = {
     ("se", "dagensindustritv"): ["ditv"],
     ("no", "fox"): ["starchannel"],
     ("dk", "fox"): ["starchannel"],
+    ("ee", "etv1"): ["etv"],
     ("uk", "bbc1"): ["bbcone"],
     ("uk", "bbc2"): ["bbctwo"],
     ("uk", "bbc3"): ["bbcthree"],
@@ -275,13 +295,24 @@ EXACT_BRAND_ALIASES = {
     ("uk", "watchplus1"): ["uwplus1", "uandwplus1"],
     ("uk", "talk"): ["talktv"],
     ("uk", "cbsdrama"): ["legendxtra", "truecrime"],
+    ("uk", "itvborderscotland"): ["itv1border", "itvborder"],
+    ("uk", "itvmeridianeast"): ["itv1meridian", "itvmeridian"],
+    ("uk", "mtvbase"): ["mtv90s"],
     ("uk", "ch4"): ["channel4"],
     ("uk", "ch5"): ["channel5"],
     ("uk", "itv"): ["itv1"],
+    ("us", "abc7newyork"): ["wabc", "wabctv"],
     ("us", "ideast"): ["investigationdiscovery"],
     ("us", "idwest"): ["investigationdiscoverywest", "investigationdiscovery"],
+    ("us", "gsn"): ["gameshownetwork"],
     ("us", "gameshowgsn"): ["gameshownetwork"],
     ("us", "gsnwest"): ["gameshownetwork"],
+    ("us", "aandewest"): ["aande", "ae"],
+    ("us", "eeast"): ["eentertainment", "e"],
+    ("us", "natgeowildeast"): ["nationalgeographicwild", "natgeowild"],
+    ("us", "hbo2west"): ["hbo2"],
+    ("us", "nbcgolfchannel"): ["golfchannel"],
+    ("us", "sportsbayareanbcsbah"): ["nbcsportsbayarea"],
     ("us", "lifetimemovieeastlmn"): ["lmn"],
     ("us", "espnsecnetwork"): ["secnetwork"],
     ("us", "secespn"): ["secnetwork"],
@@ -310,6 +341,8 @@ EXACT_BRAND_ALIASES = {
     ("us", "msgalt2"): ["msg2"],
     ("us", "msgalt3"): ["msg3", "msg2"],
     ("us", "msgsportsnet"): ["msgsn", "msgplus"],
+    ("us", "t2"): ["tennischannel2", "t2"],
+    ("us", "commune"): ["commune"],
     ("fr", "cineclassic"): ["cineplusclassic"],
     ("fr", "cineclassics"): ["cineplusclassic"],
     ("fr", "cineemotion"): ["cineplusemotion"],
@@ -333,12 +366,33 @@ EXACT_BRAND_ALIASES = {
     ("fr", "tmc1"): ["tmc"],
     ("fr", "ellegirls"): ["ellegirl"],
     ("fr", "manga"): ["mangas"],
+    ("fr", "bfmlyonmetropole"): ["bfmlyon"],
+    ("fr", "publicsenat"): ["lcppublicsenat", "lcp"],
+    ("fr", "lcpan24"): ["lcppublicsenat", "lcp"],
+    ("fr", "rmclife25"): ["rmclife", "cherie25"],
+    ("fr", "rmcsport3"): ["rmcsportlive3"],
+    ("fr", "rmcsport4"): ["rmcsportlive4"],
+    ("fr", "f3bnormandie"): ["france3bassenormandie", "france3normandie"],
+    ("fr", "f3champardenne"): ["france3champagneardenne"],
+    ("fr", "f3corseviastella"): ["france3corseviastella", "france3corse"],
+    ("fr", "f3nordpdc"): ["france3nordpasdecalais"],
+    ("fr", "f3parisidf"): ["france3parisiledefrance"],
+    ("fr", "f3poitouchar"): ["france3poitoucharentes"],
     ("de", "hessischerrundfunk"): ["hrfernsehen"],
     ("de", "skycinema1"): ["skycinemapremieren"],
     ("de", "skycinemaplus24"): ["skycinemapremierenplus24", "skycinemapremieren"],
     ("de", "skycinema24"): ["skycinemapremierenplus24", "skycinemapremieren"],
     ("de", "skycinemabestof"): ["skycinemahighlights"],
     ("de", "sonyaxntv"): ["axnblack", "axn"],
+    ("at", "orf2b"): ["orf2burgenland", "orf2"],
+    ("at", "orf2k"): ["orf2karnten", "orf2"],
+    ("at", "orf2o"): ["orf2oberosterreich", "orf2"],
+    ("at", "orf2s"): ["orf2salzburg", "orf2"],
+    ("at", "orf2st"): ["orf2steiermark", "orf2"],
+    ("at", "orf2t"): ["orf2tirol", "orf2"],
+    ("be", "q2"): ["vtm2"],
+    ("be", "caz"): ["vtm4"],
+    ("be", "l1mburg"): ["l1tv"],
     ("nl", "dasersteard"): ["daserste"],
     ("nl", "noordholland"): ["nhnieuws"],
     ("ca", "cablepulse24"): ["cp24"],
@@ -350,9 +404,41 @@ EXACT_BRAND_ALIASES = {
     ("ca", "much"): ["muchmusic"],
     ("ca", "id"): ["investigationdiscovery"],
     ("ca", "moietcie"): ["moicie"],
+    ("ca", "ctvnaturediscoveryscience"): ["ctvnaturechannel", "discoveryscience"],
+    ("ca", "diynetworkmagnolia"): ["magnolianetwork", "diynetwork"],
+    ("ca", "turnerclassicmoviestcm"): ["tcm", "turnerclassicmovies"],
+    ("ca", "theshoppingchannel"): ["tsc", "todaysshoppingchoice"],
     ("au", "espn1"): ["espn"],
     ("au", "7"): ["seven", "7sydney"],
     ("au", "channel9"): ["9sydney", "9brisbane"],
+    ("au", "7mate"): ["7matesydney"],
+    ("au", "7two"): ["7twosydney"],
+    ("au", "9life"): ["9lifesydney"],
+    ("au", "sbs"): ["sbssydney"],
+    ("au", "abcnews24"): ["abcnews", "abcnewssydney"],
+    ("au", "abcone"): ["abcsydney", "abc"],
+    ("au", "abctvplus"): ["abcfamilies", "abcentertains"],
+    ("au", "tensydney"): ["10sydney"],
+    ("au", "tenpeach"): ["10peachsydney", "10peach"],
+    ("au", "ninemelbourne"): ["9melbourne"],
+    ("au", "sevensydney"): ["7sydney"],
+    ("au", "sevenmelbourne"): ["7melbourne"],
+    ("ar", "america24"): ["a24"],
+    ("ar", "tnnoticias"): ["tn", "todonoticias"],
+    ("ar", "todonoticiastn"): ["tn", "todonoticias"],
+    ("ar", "televisionpublica"): ["tvpublica"],
+    ("ar", "directvsports"): ["dsports"],
+    ("ar", "directvsports2"): ["dsports2"],
+    ("ar", "directvsportsplus"): ["dsportsplus"],
+    ("ar", "ondirectv"): ["dshow"],
+    ("cl", "chv"): ["chilevision"],
+    ("cl", "t13teletrece"): ["t13", "canal13"],
+    ("cl", "directvsports1"): ["dsports"],
+    ("cl", "directvsports2"): ["dsports2"],
+    ("cl", "directvsportsplus"): ["dsportsplus"],
+    ("co", "directvsports1"): ["dsports"],
+    ("co", "directvsports2"): ["dsports2"],
+    ("co", "directvsportsplus"): ["dsportsplus"],
 }
 
 # Täytesanat ydinnimivertailua varten (vain saman maan sisällä)
@@ -363,7 +449,11 @@ REGIONAL_AND_FILLER_WORDS = {
     "yorkshire", "midlands", "wales", "scotland", "ulster", "border", "tyne", "tees",
     "stockholm", "oslo", "helsinki", "uusimaa", "suomi", "finland", "sverige", "sweden",
     "norge", "norway", "danmark", "denmark", "uk", "us", "usa", "fi", "se", "no", "dk",
-    "de", "fr", "nl", "es", "it", "pl", "the", "and",
+    "de", "fr", "nl", "es", "it", "pl", "ca", "canada", "au", "australia", "br", "brazil",
+    "brasil", "ar", "argentina", "cl", "chile", "co", "colombia", "mx", "mexico",
+    "latino", "latinoamerica", "sur", "norte", "andes", "portuguese", "french", "english",
+    "espanol", "spanish", "belgique", "belgium", "be", "austria", "at", "switzerland", "ch",
+    "ireland", "ie", "the", "and", "en",
 }
 
 FORBIDDEN_EXTRA_TOKENS = {
@@ -377,7 +467,6 @@ FORBIDDEN_EXTRA_TOKENS = {
     "travel", "food", "home", "garden", "fight", "arena", "match", "play",
 }
 
-# Yleisnimet, joille EI sallita rajat ylittävää varahakua (estää väärän maan osumat)
 GENERIC_CROSS_COUNTRY_BLOCKLIST = {
     "action", "alpha", "amc", "antena", "arena", "axn", "boomerang", "bravo", "canal",
     "cartoonnetwork", "cartoonito", "cinema", "cinemax", "city", "classic", "comedy",
@@ -408,25 +497,38 @@ NUMERIC_ID_PREFIX_RE = re.compile(r"^\d+:")
 DUMMY_EPG_RE = re.compile(r"(?:^|[._\-\s])dummy(?:$|[._\-\s])", re.IGNORECASE)
 EPG_NO_DK_LEAK_RE = re.compile(r"denmark\.\(dk", re.IGNORECASE)
 EPG_LEADING_TAG_RE = re.compile(
-    r"^(?:(?:plex|pluto)\.tv\.|\[[a-z0-9_+\-]+\]\.?\s*|(?:en|ar|fr|nl|fi|no|de|es|it|sv|da):\s*\.?\s*)",
+    r"^(?:(?:plex|pluto|tubi|roku)\.tv\.|\[[a-z0-9_+\-]+\]\.?\s*|(?:en|ar|fr|nl|fi|no|de|es|it|sv|da):\s*\.?\s*)",
     re.IGNORECASE,
 )
-IS_247_RE = re.compile(r"\b24[/*x\-]7\b", re.IGNORECASE)
+IS_247_RE = re.compile(r"\b(?:24[/*x\-]7|7/24)\b", re.IGNORECASE)
 
-# USA:n FCC-kutsumerkit paikalliskanaville (esim. WTVD, KOAT, KMOV, WAVY)
-US_CALLSIGN_PAREN_RE = re.compile(r"\(([KW][A-Z]{2,3})(?:-(?:TV|DT|CD|LD|LP|CA))?(?:-?(?:D|DT|CD|LD)(\d)|(\d))?\)")
-US_CALLSIGN_BARE_RE = re.compile(r"\b([KW][A-Z]{3})(?:-(?:TV|DT|CD|LD|LP|CA))?(?:-?(?:D|DT|CD|LD)(\d))?\b")
-US_CALLSIGN_EPG_RE = re.compile(r"(?:^|[.\-_\s])([KW][A-Z]{2,3})(?:-(?:TV|DT|CD|LD|LP|CA))?(?:-?(?:D|DT|CD|LD)(\d))?(?:$|[.\-_\s])")
+# USA:n FCC-kutsumerkit paikalliskanaville (4-kirjaimiset sekä tunnetut 3-kirjaimiset)
+KNOWN_3LETTER_CALLSIGNS = {
+    "KGO", "KGW", "KHQ", "KOB", "KSL", "KYW", "WGN", "WHA", "WHO", "WIS", "WJZ", "WLS", "WMC", "WOR", "WRC", "WSB",
+}
 US_CALLSIGN_STOPWORDS = {
     "KIDS", "WEST", "WILD", "WITH", "WORK", "WORD", "WIFE", "WINE", "WIRE", "KISS",
     "KNOW", "KEEP", "KILL", "KIND", "WENT", "WHAT", "WHEN", "WINS", "WISE", "WRLD",
-    "KING", "WAVE", "WOLF", "WOOD", "WINK", "WEEK", "WEAR", "WISH",
+    "WAVE", "WOLF", "WOOD", "WINK", "WEEK", "WEAR", "WISH", "WALL", "WALK", "WARM",
 }
+US_CALLSIGN_PAREN_RE = re.compile(
+    r"\(([KW][A-Z]{2,3})(?:-(?:TV|DT|CD|LD|LP|CA))?(?:[-.]?(?:DT|D|CD|LD|L)(\d)|(\d))?\)"
+)
+US_CALLSIGN_BARE_RE = re.compile(
+    r"\b([KW][A-Z]{2,3})(?:-(?:TV|DT|CD|LD|LP|CA))?(?:(?:-|\s+)(?:DT|D|CD|LD|L)(\d))?\b"
+)
+US_CALLSIGN_EPG_RE = re.compile(
+    r"(?:^|[.\-_\s])([KW][A-Z]{2,3})(?:-(?:TV|DT|CD|LD|LP|CA))?(?:[-.]?(?:DT|D|CD|LD|L)(\d)|\.(\d))?(?=$|[.\-_\s])"
+)
+
+# Plex / FAST -kanavien etuliite- ja alaotsikkosiivous
+FAST_PREFIX_RE = re.compile(r"^(?:FILMRISE|AMC|Pluto\s*TV|Tubi)\s*[:\-]\s*", re.IGNORECASE)
+FAST_BY_SUFFIX_RE = re.compile(r"\s+(?:(?:presented|powered)\s+)?by\s+.+$", re.IGNORECASE)
 
 # Metatietosulkeet (korjaa myös Nordic1:n kirjoitusvirheen [Mulit-Audio])
 META_BRACKET_RE = re.compile(
     r"[\[\(][^\]\)]*(?:mul(?:ti|it)[\s\-]*(?:sub|audio)|only\s+on|only\s+available|live\s+during|"
-    r"live\s+matches|backup|bkp|no\s*epg|tubi|multisub|multiaudio)[^\]\)]*[\]\)]",
+    r"live\s+matches|backup|bkp|no\s*epg|tubi|multisub|multiaudio|kayo)[^\]\)]*[\]\)\}]",
     re.IGNORECASE,
 )
 SHORT_META_BRACKET_RE = re.compile(
@@ -455,7 +557,7 @@ TRAILING_COUNTRY_UPPER_RE = re.compile(rf"\s+({SHORT_COUNTRY_CODES.upper()})\+?\
 TRAILING_COUNTRY_WORD_RE = re.compile(rf"\s+({SHORT_COUNTRY_CODES})\s*$", re.IGNORECASE)
 GROUP_COUNTRY_NAME_RE = re.compile(rf"\b({LONG_COUNTRY_NAMES})\b", re.IGNORECASE)
 EPG_ID_COUNTRY_RE = re.compile(r"\.([a-z]{2})(?:\d+|_locals\d*)?(?:@[^.]+)?$")
-EPG_TRAILING_SUFFIX_RE = re.compile(r"\.(?:plex|pluto|[a-z]{2}(?:\d+|_locals\d*)?(?:@[^.]+)?)$", re.IGNORECASE)
+EPG_TRAILING_SUFFIX_RE = re.compile(r"\.(?:plex|pluto|tubi|roku|[a-z]{2}(?:\d+|_locals\d*)?(?:@[^.]+)?)$", re.IGNORECASE)
 
 QUALITY_TAG_RE = re.compile(
     r"(?<![^\W_])"
@@ -468,22 +570,32 @@ QUALITY_TAG_RE = re.compile(
 
 # Ei-lineaariset kanavat raportointia varten (tapahtumastriimit, 24/7, radiot, operaattoriloopit)
 NON_LINEAR_NAME_RE = re.compile(
-    r"(?:\b24[/*x\-]7\b|\bppv\b|\bevents?\s*only\b|\blive\s+during\s+events|\blive\s+matches\s+only|"
-    r"\bxxx\b|\badult\b|^\d{2}:\d{2}\s|^(?:End|Next)\s*\||^:(?:Viaplay|MAX|TOD|Peacock|WNBA)|"
-    r"^US\s*\(P\+\)|^(?:US|AU)\s*\((?:BTN\+|STAN)\s*\d|\bEFL\d+ⓧ|\bMLS\s*\d+ⓧ|"
-    r"\bN1\s+(?:Play|Paramount|Music|Info)\b|\bSpotify\b|\bAnghami\b|\bbeIN\s+ON\s+DEMAND\b|"
-    r"\bApple\s+TV\+\s+Series\b|\bCanal\s+Play\s+\d|\bOrange\s+Ciné\b|\bFite\s+TV\s+\d|"
-    r"\bCBC\s+\d+:|\bUSA\s+PPV\d|\b\(RADIO\)|^ᶠᵐ\s|^(?:NO|SE)\s*\|\s*(?:NRK\s+(?:P\d|Folkemusikk|Jazz|Klassisk|MP3|Nyheter|Sport|Sámi)|Sveriges\s+Radio|Bandit|RIX\s+FM|Mix\s+Megapol|Guldkanalen|Radio\s+)|"
-    r"\b(?:Allsvenskan|Superettan)\s+(?!TV)|\b\(AHL\)\s|@\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d)",
+    r"(?:\b24[/*x\-]7\b|\b7/24\b|\bppv\b|\bevents?\s*only\b|\blive\s+during\s+events|\blive\s+matches\s+only|"
+    r"\bsolo\s+eventos\b|\bno\s+(?:scheduled\s+)?event\b|\bxxx\b|\badult\b|"
+    r"^\d{1,2}:\d{2}\s|^(?:End|Next)\s*\||^:(?:Viaplay|MAX|TOD|Peacock|WNBA|Golf|Milb)|"
+    r"^US\s*\(P\+\)|^(?:US|AU)\s*\((?:BTN\+|STAN)\s*\d|^\((?:NBA|TC\+|AU|US)\s|\b(?:EFL|MLS)\s*\d*ⓧ|ⓧ|"
+    r"\bFlo(?:Hockey|Racing|Baseball|Bikes|Bowling|College|Cricket|Sports)\s*\d|"
+    r"\b(?:TC\+|CHL|CEBL|2?RFEF|DIRTVISION|College\s+Baseball|Softball|March\s+Madness|MLB|Super\s+Sports)\s*\d{1,3}\b|"
+    r"\b(?:SKWEEK|Disney\+|Ziggo\s+Live|DAZN)\s+Event(?:o)?\s*\d|\bEC-DAZN\s*\d|\bIE\s+(?:Gaago|LoiTV)\s*\d|"
+    r"\b(?:Disney\+|Netflix|HBOMax|hulu|PrimeVideo|Apple\s+TV\+)\s+(?:Series?|Premiere|Originals?)\b|"
+    r"\bN1\s+(?:Play|Paramount|Music|Info|Box\s+Office|Premiere|Total\s+Cinema)\b|\bSpotify\b|\bAnghami\b|"
+    r"\bbeIN\s+ON\s+DEMAND\b|\bCanal\s+Play\s+\d|\bOrange\s+Ciné\b|\bFite\s+TV\s+\d|\bCBC\s+\d+:|"
+    r"\bUSA\s+PPV\d|\b\(RADIO\)|^ᶠᵐ\s|^(?:NO|SE)\s*\|\s*|Disney\s+Barn\s|\bOlsen[\-\s]?banden\b|\bFar\s+Til\s+Fire\b|"
+    r"\b(?:Allsvenskan|Superettan)\s+(?!TV)|\b\(AHL\)\s|@\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d|"
+    r"\bNBA\s+Replay\b|\bBTN\+\s*\d)",
     re.IGNORECASE,
 )
 NON_LINEAR_GROUP_RE = re.compile(
-    r"(?:^24/7|\bEvents?\b|\bPPV\b|\bVideoclub\b|\bSinema\s+TR\b|\bAlwan\s+Network\b|"
-    r"\bDisney\s+Plus\b|\bHBO\s+Max\s+Sports\b|\bViaplay\s+Sport\b|\bPrime\s+Sports\b|"
-    r"\bAmazon\s+Prime\b|\bDAZN\s+(?:SE|UK|DE|FR)\b|\bEFL\s+UK\b|\bEPL\s+Games\b|"
-    r"\bSPFL\b|\bFite\s+TV\b|\bBTN\+\b|\bAHL\b|\bApple\+\b|\bAllsvenskan\b|"
-    r"\bArnold\s+Clark\b|\bThe\s+Masters\b|\bPDC\s+UK\b|\bSvensk\s+Hockey\b|\bFolkrace\b|"
-    r"\bTV4\s+Play\b|\bAftonbladet\b|\bCanalplay\b|\bArabic\s+Music\b|\bCampeonato\b|\bLiga\s+Profesional\b)",
+    r"(?:^24/7|\bEvents?\b|\bEventos\b|\bPPV\b|\bVideoclub\b|\bSinema\s+TR\b|\bAlwan\s+Network\b|"
+    r"\bDisney\s+Plus\b|\bDisney\+\s+US\b|\bHBO\s+Max\b|\bHulu\s+Originals\b|\bNetflix\s+US\b|\bPrimeVideo\b|"
+    r"\bParamount\+\s+Original\b|\bViaplay\s+Sport\b|\bPrime\s+Sports\b|\bAmazon\s+Prime\b|"
+    r"\bDAZN\s+(?:SE|UK|DE|FR|EC|ES|IT)\b|\bEFL\s+UK\b|\bEPL\s+Games\b|\bSPFL\b|\bFite\s+TV\b|\bBTN\+\b|"
+    r"\bAHL\b|\bCHL\b|\bApple\+\b|\bAllsvenskan\b|\bArnold\s+Clark\b|\bThe\s+Masters\b|\bPDC\s+UK\b|"
+    r"\bSvensk\s+Hockey\b|\bFolkrace\b|\bTV4\s+Play\b|\bAftonbladet\b|\bCanalplay\b|\bArabic\s+Music\b|"
+    r"\bCampeonato\b|\bLiga\s+Profesional\b|\bFlo\s+(?:Hockey|Racing|Baseball|Bikes|Bowling|College|Cricket)\b|"
+    r"\bCollege\s+Baseball\b|\bSOFTBALL\b|\bDirtvision\b|\bFOX\s+One\b|\bGOLF\s+US\b|\bMLB\s+US\b|\bMiLB\b|"
+    r"\bNBA\s+(?:Games|Replays)\b|\bNCAA\s+March\b|\bTennis\s+Channel\s+Plus\b|\bSportsnet\+\b|\bTSN\+\b|"
+    r"\bSuper\s+Sports\s+CA\b|\bGaago\b|\bLoiTV\b|\bSkweek\b|\bEx-Yu\s+Filmovi\b|\bMotoGP\b)",
     re.IGNORECASE,
 )
 
@@ -566,7 +678,7 @@ def strip_meta_and_quality(text: str) -> str:
 
 def extract_epg_country(channel_id: str) -> str:
     cid = channel_id.strip().lower()
-    if cid.endswith(".plex") or cid.endswith(".pluto"):
+    if cid.endswith((".plex", ".pluto", ".tubi", ".roku")):
         return "us"
     if EPG_NO_DK_LEAK_RE.search(cid):
         return "dk"
@@ -592,20 +704,30 @@ def normalize_id_slug(raw_id: str) -> str:
     return slug
 
 
+def is_valid_us_callsign(cs: str) -> bool:
+    if len(cs) == 3:
+        return cs in KNOWN_3LETTER_CALLSIGNS
+    return len(cs) == 4 and cs not in US_CALLSIGN_STOPWORDS
+
+
 def extract_us_callsign(text: str, is_local_group: bool = False):
-    """Poimii USA:n paikalliskanavan FCC-kutsumerkin (esim. (WTVD) -> ('WTVD', ''))."""
+    """Poimii USA:n paikalliskanavan FCC-kutsumerkin ja alakanavan (esim. WTOK-D2 -> ('WTOK', '2'))."""
     m = US_CALLSIGN_PAREN_RE.search(text)
     if m:
         cs = m.group(1).upper()
         sub = m.group(2) or m.group(3) or ""
-        if cs not in {"KIDS", "WEST", "WILD", "WITH", "WORK", "WORD"}:
+        if sub == "1":
+            sub = ""
+        if is_valid_us_callsign(cs):
             return cs, sub
 
     if is_local_group:
         for m in US_CALLSIGN_BARE_RE.finditer(text):
             cs = m.group(1).upper()
             sub = m.group(2) or ""
-            if cs not in US_CALLSIGN_STOPWORDS:
+            if sub == "1":
+                sub = ""
+            if is_valid_us_callsign(cs):
                 return cs, sub
     return "", ""
 
@@ -625,7 +747,6 @@ def strip_country_prefix(raw_name: str, is_arabic_ctx: bool = False):
     if m:
         tok_raw = m.group(1)
         tok = tok_raw.lower()
-        # Suojataan "Al-Majd" (arabian artikkeli) sekä "AR:" arabiryhmissä
         if tok == "al" and not tok_raw.isupper():
             return flag_country, text
         if tok == "ar" and is_arabic_ctx:
@@ -650,7 +771,7 @@ def strip_upper_space_prefix(text: str):
 
 
 def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
-    """Päättelee M3U-kanavan maan luotettavasti ilman vääriä AR/AL/GEO-tulkintoja."""
+    """Päättelee M3U-kanavan maan luotettavasti (suojaa US-osavaltiotunnukset CA|, AL|, IL|, PA|...)."""
     if IS_247_RE.search(ch_name):
         return ""
 
@@ -661,12 +782,17 @@ def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
         if c and not (is_arabic_ctx and c == "ar"):
             return c
 
+    # Jos ryhmä on USA-ryhmä ja nimi alkaa osavaltiotunnuksella (esim. "CA | Los Angeles | CW KTLA"), maa on 'us'
+    if group_title and US_GROUP_END_RE.search(group_title.strip()):
+        m_st = US_STATE_PREFIX_RE.match(ch_name.strip())
+        if m_st and m_st.group(1) in US_STATE_CODES:
+            return "us"
+
     c, _ = strip_country_prefix(ch_name, is_arabic_ctx=is_arabic_ctx)
     if c:
         return c
 
     if group_title and not is_arabic_ctx:
-        # 1. Tarkistetaan ryhmän lopun iso maakoodi ensin (esim. "CBS Network US", "PLEX US", "HBO Max Sports NL")
         gt_clean = SHORT_META_BRACKET_RE.sub(" ", group_title).strip()
         m_gt_end = TRAILING_COUNTRY_UPPER_RE.search(gt_clean)
         if m_gt_end:
@@ -717,20 +843,28 @@ def make_name_signature(raw_name: str, expected_country: str = "", allow_space_p
     cleaned = strip_meta_and_quality(text)
     cleaned = TRAILING_COUNTRY_BRACKET_RE.sub("", cleaned).strip()
 
-    m_tu = TRAILING_COUNTRY_UPPER_RE.search(cleaned)
-    if m_tu:
-        tw_code = COUNTRY_ALIASES.get(m_tu.group(1).lower(), "")
-        before = cleaned[:m_tu.start()].strip()
-        if tw_code and before and (tw_code == expected_country or (not expected_country and len(before) >= 3)):
-            if not (m_tu.group(1).lower() == "id" and before.lower().endswith("discovery")):
-                cleaned = before
-    else:
+    # Siivotaan loppupään tunnettu iso maakoodi (enintään 2x esim. "TEN HD AU AU" tai "Outdoor Channel HD DK")
+    for _ in range(2):
+        m_tu = ALL_TRAILING_UPPER_RE.search(cleaned)
+        if m_tu:
+            code_low = m_tu.group(1).lower()
+            before = cleaned[:m_tu.start()].strip()
+            if not before:
+                break
+            if code_low == "id" and before.lower().endswith("discovery"):
+                break
+            if code_low in AMBIGUOUS_UPPER_WORDS and cleaned.isupper() and len(before.split()) < 2:
+                break
+            cleaned = strip_meta_and_quality(before)
+            continue
         m_tw = TRAILING_COUNTRY_WORD_RE.search(cleaned)
         if m_tw:
             tw_code = COUNTRY_ALIASES.get(m_tw.group(1).lower(), "")
             before = cleaned[:m_tw.start()].strip()
             if tw_code and before and tw_code == expected_country and m_tw.group(1).lower() not in AMBIGUOUS_UPPER_WORDS:
-                cleaned = before
+                cleaned = strip_meta_and_quality(before)
+                continue
+        break
 
     if allow_space_prefix:
         prefix_country, rest = strip_upper_space_prefix(cleaned)
@@ -754,7 +888,6 @@ def make_name_signature(raw_name: str, expected_country: str = "", allow_space_p
         core_words = words
         core_joined = norm
 
-    # Pilkotaan kirjain-numerorajat token-haussa (esim. HBO2 -> {'hbo', '2'} == HBO 2)
     core_tokens = frozenset(
         tok
         for w in core_words
@@ -794,6 +927,22 @@ def expand_brand_aliases(country: str, norm: str) -> list:
                 aliases.append(norm[:-len(suf)])
 
     return aliases
+
+
+def generate_fast_variants(raw_name: str) -> list:
+    """Tuottaa vaihtoehtoisia nimiä PLEX/Tubi/FAST-kanaville (poistaa FILMRISE:/AMC: ja 'by ...')."""
+    variants = []
+    v1 = FAST_PREFIX_RE.sub("", raw_name).strip()
+    if v1 and v1 != raw_name:
+        variants.append(v1)
+    v2 = FAST_BY_SUFFIX_RE.sub("", v1).strip()
+    if v2 and v2 != v1 and len(v2) >= 4:
+        variants.append(v2)
+    if " - " in v1:
+        left = v1.split(" - ", 1)[0].strip()
+        if len(left) >= 5 and left not in variants:
+            variants.append(left)
+    return variants
 
 
 def is_programme_expired(stop_attr: str, cutoff_date: str) -> bool:
@@ -958,7 +1107,7 @@ def parse_m3u(url: str):
 
                 eff_country = entry["country"]
 
-                # USA:n paikalliskanavien FCC-kutsumerkki (WTVD, KOAT, KMOV, WAVY...)
+                # USA:n paikalliskanavien FCC-kutsumerkki (4-kirj. sekä tunnetut 3-kirj.)
                 if eff_country == "us":
                     is_loc = bool(US_LOCAL_GROUP_RE.search(group_title or ""))
                     cs, sub = extract_us_callsign(ch_name, is_local_group=is_loc)
@@ -1005,6 +1154,12 @@ def parse_m3u(url: str):
                             by_country_name_alt.setdefault((eff_country, norm_stripped), set()).add(target_id)
                             for b_alias in expand_brand_aliases(eff_country, norm_stripped):
                                 by_country_name_alt.setdefault((eff_country, b_alias), set()).add(target_id)
+
+                        # PLEX / FAST -kanavien vaihtoehtonimet (esim. "FILMRISE: Forensic Files" -> "forensicfiles")
+                        for fast_v in generate_fast_variants(candidate_name):
+                            fv_norm = make_name_signature(fast_v, expected_country=eff_country, allow_space_prefix=False)[0]
+                            if fv_norm and fv_norm != norm_exact:
+                                by_country_name_alt.setdefault((eff_country, fv_norm), set()).add(target_id)
                     else:
                         if norm_exact and len(norm_exact) >= 3:
                             by_name_nocountry.setdefault(norm_exact, set()).add(target_id)
@@ -1088,11 +1243,11 @@ def scan_epg_source(
     is_provider: bool = False,
 ):
     """Kierros 1 yhdelle lähteelle: etsii aktiiviset ehdokkaat ja päivittää globaalin parhaan valinnan."""
-    local_candidates = {}   # target_id -> {orig_id: score_tuple}
-    channel_meta = {}       # orig_id -> (display_names, icons)
-    epg_core_index = {}     # (epg_country, core_norm) -> set(orig_id)
-    epg_fuzzy_entries = {}  # orig_id -> (epg_country, [(core_norm, core_tokens, digit_sig, has_plus)])
-    epg_token_index = {}    # (epg_country, token) -> set(orig_id)
+    local_candidates = {}
+    channel_meta = {}
+    epg_core_index = {}
+    epg_fuzzy_entries = {}
+    epg_token_index = {}
     orig_has_progs = set()
     seen_custom_epg = set()
 
@@ -1142,7 +1297,7 @@ def scan_epg_source(
                                 add_cand(t_id, 1, 0.0, orig_id)
 
                         if is_provider:
-                            # Taso 5: Palveluntarjoajan oma tarkka tvg-id ja tarkka nimi (voittaa sumeat arvaukset!)
+                            # Taso 5: Palveluntarjoajan oma tarkka tvg-id ja nimi
                             if orig_id_lower in m3u_by_id_exact:
                                 for t_id in m3u_by_id_exact[orig_id_lower]:
                                     if t_id not in reserved_targets:
@@ -1177,13 +1332,16 @@ def scan_epg_source(
                                         if t_id not in reserved_targets:
                                             add_cand(t_id, 4, 0.0, orig_id)
 
-                            # Taso 3.2: USA:n paikalliskanavien FCC-kutsumerkkiosuma (WTVD, KOAT, KMOV, WAVY...)
+                            # Taso 3.2: USA:n paikalliskanavien FCC-kutsumerkkiosuma (ml. alakanavat D2/D3/DT2)
                             if epg_country == "us" and m3u_by_us_callsign:
                                 for cs_src in [orig_id] + display_names:
-                                    m_cs = US_CALLSIGN_EPG_RE.search(cs_src.upper())
-                                    if m_cs:
+                                    for m_cs in US_CALLSIGN_EPG_RE.finditer(cs_src.upper()):
                                         cs = m_cs.group(1)
-                                        sub = m_cs.group(2) or ""
+                                        if not is_valid_us_callsign(cs):
+                                            continue
+                                        sub = m_cs.group(2) or m_cs.group(3) or ""
+                                        if sub == "1":
+                                            sub = ""
                                         if (cs, sub) in m3u_by_us_callsign:
                                             for t_id in m3u_by_us_callsign[(cs, sub)]:
                                                 if t_id not in reserved_targets:
@@ -1208,7 +1366,7 @@ def scan_epg_source(
                                         if t_id not in reserved_targets:
                                             add_cand(t_id, 3, 0.0, orig_id)
 
-                                # Taso 4: Brändialias / etuliitteen siivous
+                                # Taso 4: Brändialias / etuliitteen ja FAST-nimien siivous
                                 if epg_country and (epg_country, norm) in m3u_by_country_name_alt:
                                     for t_id in m3u_by_country_name_alt[(epg_country, norm)]:
                                         if t_id not in reserved_targets:
@@ -1260,7 +1418,7 @@ def scan_epg_source(
                 all_meta[(source_name, best_orig)] = channel_meta[best_orig]
             improved += 1
 
-    # Tasot 6–7: Ydinnimi (O(1) + token-haku) ja tiukka sumea haku vain taso 1–5 ulkopuolisille
+    # Tasot 6–7: Ydinnimi ja tiukka sumea haku vain taso 1–5 ulkopuolisille
     if not is_provider and (epg_core_index or epg_token_index):
         for t_id, info in all_channels.items():
             if t_id in reserved_targets or not info["country"] or not info["sigs"]:
@@ -1563,7 +1721,7 @@ def build_filtered_epg():
             for c in needed_countries:
                 fetch_and_scan(f"open-epg:{c}", 1, OPEN_EPG_SOURCES[c], default_country=c, fatal=False)
 
-        # 3. Palveluntarjoajan oma xmltv.php (Taso 5: voittaa sumeat arvaukset ja täyttää N1 Play / loput)
+        # 3. Palveluntarjoajan oma xmltv.php
         provider_epg = derive_xtream_epg_url(M3U_URL)
         if provider_epg:
             print("\nSkannataan palveluntarjoajan oma EPG-lähde...")
