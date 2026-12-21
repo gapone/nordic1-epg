@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 
 M3U_URL = os.environ.get("M3U_URL", "").strip()
 EPG_PRIMARY_SOURCE = "https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz"
+OPEN_EPG_INDEX_URL = "https://www.open-epg.com/app/guides.php"
 OUTPUT_FILE = "epg.xml.gz"
 REPORT_FILE = "epg_report.txt"
 CUSTOM_MAP_FILE = "custom_map.json"
@@ -27,72 +28,88 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-# Täydentävät open-epg.com-lähteet (mahdolliset 404:t ohitetaan heti ilman viivettä)
-OPEN_EPG_SOURCES = {
-    "fi": "https://www.open-epg.com/files/finland.xml.gz",
-    "se": "https://www.open-epg.com/files/sweden.xml.gz",
-    "no": "https://www.open-epg.com/files/norway.xml.gz",
-    "dk": "https://www.open-epg.com/files/denmark.xml.gz",
-    "is": "https://www.open-epg.com/files/iceland.xml.gz",
-    "uk": "https://www.open-epg.com/files/unitedkingdom.xml.gz",
-    "ie": "https://www.open-epg.com/files/ireland.xml.gz",
-    "us": "https://www.open-epg.com/files/unitedstates.xml.gz",
-    "ca": "https://www.open-epg.com/files/canada.xml.gz",
-    "de": "https://www.open-epg.com/files/germany.xml.gz",
-    "fr": "https://www.open-epg.com/files/france.xml.gz",
-    "es": "https://www.open-epg.com/files/spain.xml.gz",
-    "pt": "https://www.open-epg.com/files/portugal.xml.gz",
-    "it": "https://www.open-epg.com/files/italy.xml.gz",
-    "nl": "https://www.open-epg.com/files/netherlands.xml.gz",
-    "be": "https://www.open-epg.com/files/belgium.xml.gz",
-    "at": "https://www.open-epg.com/files/austria.xml.gz",
-    "ch": "https://www.open-epg.com/files/switzerland.xml.gz",
-    "pl": "https://www.open-epg.com/files/poland.xml.gz",
-    "ee": "https://www.open-epg.com/files/estonia.xml.gz",
-    "lv": "https://www.open-epg.com/files/latvia.xml.gz",
-    "lt": "https://www.open-epg.com/files/lithuania.xml.gz",
-    "cz": "https://www.open-epg.com/files/czech.xml.gz",
-    "sk": "https://www.open-epg.com/files/slovakia.xml.gz",
-    "hu": "https://www.open-epg.com/files/hungary.xml.gz",
-    "ro": "https://www.open-epg.com/files/romania.xml.gz",
-    "bg": "https://www.open-epg.com/files/bulgaria.xml.gz",
-    "gr": "https://www.open-epg.com/files/greece.xml.gz",
-    "tr": "https://www.open-epg.com/files/turkey.xml.gz",
-    "hr": "https://www.open-epg.com/files/croatia.xml.gz",
-    "rs": "https://www.open-epg.com/files/serbia.xml.gz",
-    "ba": "https://www.open-epg.com/files/bosnia.xml.gz",
-    "si": "https://www.open-epg.com/files/slovenia.xml.gz",
-    "mk": "https://www.open-epg.com/files/macedonia.xml.gz",
-    "al": "https://www.open-epg.com/files/albania.xml.gz",
-    "cy": "https://www.open-epg.com/files/cyprus.xml.gz",
-    "ru": "https://www.open-epg.com/files/russia.xml.gz",
-    "ua": "https://www.open-epg.com/files/ukraine.xml.gz",
-    "au": "https://www.open-epg.com/files/australia.xml.gz",
-    "nz": "https://www.open-epg.com/files/newzealand.xml.gz",
-    "za": "https://www.open-epg.com/files/southafrica.xml.gz",
-    "br": "https://www.open-epg.com/files/brazil.xml.gz",
-    "ar": "https://www.open-epg.com/files/argentina.xml.gz",
-    "cl": "https://www.open-epg.com/files/chile.xml.gz",
-    "co": "https://www.open-epg.com/files/colombia.xml.gz",
-    "mx": "https://www.open-epg.com/files/mexico.xml.gz",
-    "pe": "https://www.open-epg.com/files/peru.xml.gz",
-    "ae": "https://www.open-epg.com/files/uae.xml.gz",
-    "sa": "https://www.open-epg.com/files/saudiarabia.xml.gz",
-    "qa": "https://www.open-epg.com/files/qatar.xml.gz",
-    "eg": "https://www.open-epg.com/files/egypt.xml.gz",
-    "il": "https://www.open-epg.com/files/israel.xml.gz",
-    "in": "https://www.open-epg.com/files/india.xml.gz",
-    "my": "https://www.open-epg.com/files/malaysia.xml.gz",
-    "sg": "https://www.open-epg.com/files/singapore.xml.gz",
-    "ph": "https://www.open-epg.com/files/philippines.xml.gz",
-    "th": "https://www.open-epg.com/files/thailand.xml.gz",
-    "id": "https://www.open-epg.com/files/indonesia.xml.gz",
-    "vn": "https://www.open-epg.com/files/vietnam.xml.gz",
-    "kr": "https://www.open-epg.com/files/southkorea.xml.gz",
-    "jp": "https://www.open-epg.com/files/japan.xml.gz",
+# Varalista siltä varalta, jos guides.php-hakemiston haku epäonnistuu tilapäisesti
+FALLBACK_OPEN_EPG_SOURCES = {
+    "fi": ["https://www.open-epg.com/files/finland.xml.gz"],
+    "se": ["https://www.open-epg.com/files/sweden.xml.gz"],
+    "no": ["https://www.open-epg.com/files/norway.xml.gz"],
+    "dk": ["https://www.open-epg.com/files/denmark.xml.gz"],
+    "is": ["https://www.open-epg.com/files/iceland.xml.gz"],
+    "uk": ["https://www.open-epg.com/files/unitedkingdom.xml.gz"],
+    "ie": ["https://www.open-epg.com/files/ireland.xml.gz"],
+    "us": ["https://www.open-epg.com/files/unitedstates.xml.gz"],
+    "ca": ["https://www.open-epg.com/files/canada.xml.gz"],
+    "de": ["https://www.open-epg.com/files/germany.xml.gz"],
+    "fr": ["https://www.open-epg.com/files/france.xml.gz"],
+    "es": ["https://www.open-epg.com/files/spain.xml.gz"],
+    "pt": ["https://www.open-epg.com/files/portugal.xml.gz"],
+    "it": ["https://www.open-epg.com/files/italy.xml.gz"],
+    "nl": ["https://www.open-epg.com/files/netherlands.xml.gz"],
+    "be": ["https://www.open-epg.com/files/belgium.xml.gz"],
+    "at": ["https://www.open-epg.com/files/austria.xml.gz"],
+    "ch": ["https://www.open-epg.com/files/switzerland.xml.gz"],
+    "pl": ["https://www.open-epg.com/files/poland.xml.gz"],
+    "ee": ["https://www.open-epg.com/files/estonia.xml.gz"],
+    "lv": ["https://www.open-epg.com/files/latvia.xml.gz"],
+    "lt": ["https://www.open-epg.com/files/lithuania.xml.gz"],
+    "cz": ["https://www.open-epg.com/files/czech.xml.gz"],
+    "sk": ["https://www.open-epg.com/files/slovakia.xml.gz"],
+    "hu": ["https://www.open-epg.com/files/hungary.xml.gz"],
+    "ro": ["https://www.open-epg.com/files/romania.xml.gz"],
+    "bg": ["https://www.open-epg.com/files/bulgaria.xml.gz"],
+    "gr": ["https://www.open-epg.com/files/greece.xml.gz"],
+    "tr": ["https://www.open-epg.com/files/turkey.xml.gz"],
+    "hr": ["https://www.open-epg.com/files/croatia.xml.gz"],
+    "rs": ["https://www.open-epg.com/files/serbia.xml.gz"],
+    "ba": ["https://www.open-epg.com/files/bosnia.xml.gz"],
+    "si": ["https://www.open-epg.com/files/slovenia.xml.gz"],
+    "mk": ["https://www.open-epg.com/files/macedonia.xml.gz"],
+    "al": ["https://www.open-epg.com/files/albania.xml.gz"],
+    "cy": ["https://www.open-epg.com/files/cyprus.xml.gz"],
+    "ru": ["https://www.open-epg.com/files/russia.xml.gz"],
+    "ua": ["https://www.open-epg.com/files/ukraine.xml.gz"],
+    "by": ["https://www.open-epg.com/files/belarus.xml.gz"],
+    "ge": ["https://www.open-epg.com/files/georgia.xml.gz"],
+    "au": ["https://www.open-epg.com/files/australia.xml.gz"],
+    "nz": ["https://www.open-epg.com/files/newzealand.xml.gz"],
+    "za": ["https://www.open-epg.com/files/southafrica.xml.gz"],
+    "ng": ["https://www.open-epg.com/files/nigeria.xml.gz"],
+    "gh": ["https://www.open-epg.com/files/ghana.xml.gz"],
+    "br": ["https://www.open-epg.com/files/brazil.xml.gz"],
+    "ar": ["https://www.open-epg.com/files/argentina.xml.gz"],
+    "cl": ["https://www.open-epg.com/files/chile.xml.gz"],
+    "co": ["https://www.open-epg.com/files/colombia.xml.gz"],
+    "mx": ["https://www.open-epg.com/files/mexico.xml.gz"],
+    "pe": ["https://www.open-epg.com/files/peru.xml.gz"],
+    "ec": ["https://www.open-epg.com/files/ecuador.xml.gz"],
+    "bo": ["https://www.open-epg.com/files/bolivia.xml.gz"],
+    "uy": ["https://www.open-epg.com/files/uruguay.xml.gz"],
+    "py": ["https://www.open-epg.com/files/paraguay.xml.gz"],
+    "ve": ["https://www.open-epg.com/files/venezuela.xml.gz"],
+    "do": ["https://www.open-epg.com/files/dominican.xml.gz"],
+    "pa": ["https://www.open-epg.com/files/panama.xml.gz"],
+    "sv": ["https://www.open-epg.com/files/elsalvador.xml.gz"],
+    "cr": ["https://www.open-epg.com/files/costarica.xml.gz"],
+    "ae": ["https://www.open-epg.com/files/uae.xml.gz"],
+    "sa": ["https://www.open-epg.com/files/saudiarabia.xml.gz"],
+    "qa": ["https://www.open-epg.com/files/qatar.xml.gz"],
+    "eg": ["https://www.open-epg.com/files/egypt.xml.gz"],
+    "ma": ["https://www.open-epg.com/files/morocco.xml.gz"],
+    "ps": ["https://www.open-epg.com/files/palestine.xml.gz"],
+    "il": ["https://www.open-epg.com/files/israel.xml.gz"],
+    "pk": ["https://www.open-epg.com/files/pakistan.xml.gz"],
+    "in": ["https://www.open-epg.com/files/india.xml.gz"],
+    "my": ["https://www.open-epg.com/files/malaysia.xml.gz"],
+    "sg": ["https://www.open-epg.com/files/singapore.xml.gz"],
+    "ph": ["https://www.open-epg.com/files/philippines.xml.gz"],
+    "th": ["https://www.open-epg.com/files/thailand.xml.gz"],
+    "id": ["https://www.open-epg.com/files/indonesia.xml.gz"],
+    "vn": ["https://www.open-epg.com/files/vietnam.xml.gz"],
+    "kr": ["https://www.open-epg.com/files/southkorea.xml.gz"],
+    "jp": ["https://www.open-epg.com/files/japan.xml.gz"],
 }
 
-# Maatunnukset -> 2-kirjaiminen maakoodi (HUOM: 'sv' = El Salvador, EI Ruotsi)
+# Maatunnukset -> 2-kirjaiminen maakoodi (HUOM: 'sv' = El Salvador; 'sd'/'cd'/'cw'/'af' vain pitkänä nimenä)
 COUNTRY_ALIASES = {
     "fi": "fi", "fin": "fi", "finland": "fi", "suomi": "fi",
     "se": "se", "swe": "se", "sweden": "se", "sverige": "se",
@@ -124,18 +141,20 @@ COUNTRY_ALIASES = {
     "ru": "ru", "rus": "ru", "russia": "ru",
     "ua": "ua", "ukr": "ua", "ukraine": "ua",
     "by": "by", "blr": "by", "belarus": "by",
-    "cz": "cz", "cze": "cz", "czech": "cz",
+    "cz": "cz", "cze": "cz", "czech": "cz", "czechia": "cz",
     "sk": "sk", "svk": "sk", "slovakia": "sk",
     "hu": "hu", "hun": "hu", "hungary": "hu",
     "ro": "ro", "rou": "ro", "rom": "ro", "romania": "ro",
     "bg": "bg", "bgr": "bg", "bul": "bg", "bulgaria": "bg",
-    "hr": "hr", "hrv": "hr", "cro": "hr", "croatia": "hr",
-    "rs": "rs", "srb": "rs", "sr": "rs", "serbia": "rs",
+    "hr": "hr", "hrv": "hr", "cro": "hr", "croatia": "hr", "hrvatska": "hr",
+    "rs": "rs", "srb": "rs", "sr": "rs", "serbia": "rs", "srbija": "rs",
     "ba": "ba", "bih": "ba", "bosnia": "ba",
     "si": "si", "svn": "si", "slo": "si", "slovenia": "si",
     "al": "al", "alb": "al", "albania": "al",
     "mk": "mk", "mkd": "mk", "macedonia": "mk",
     "me": "me", "mne": "me", "montenegro": "me",
+    "md": "md", "mda": "md", "moldova": "md",
+    "xk": "xk", "kosovo": "xk",
     "lu": "lu", "lux": "lu", "luxembourg": "lu",
     "mt": "mt", "mlt": "mt", "malta": "mt",
     "br": "br", "bra": "br", "brazil": "br", "brasil": "br",
@@ -146,55 +165,149 @@ COUNTRY_ALIASES = {
     "pe": "pe", "per": "pe", "peru": "pe",
     "ec": "ec", "ecu": "ec", "ecuador": "ec",
     "uy": "uy", "ury": "uy", "uruguay": "uy",
+    "py": "py", "pry": "py", "paraguay": "py",
     "ve": "ve", "ven": "ve", "venezuela": "ve",
     "bo": "bo", "bol": "bo", "bolivia": "bo",
     "cr": "cr", "cri": "cr", "costa rica": "cr",
     "sv": "sv", "slv": "sv", "el salvador": "sv",
     "pa": "pa", "pan": "pa", "panama": "pa",
-    "do": "do", "dom": "do",
-    "za": "za", "zaf": "za", "south africa": "za",
+    "do": "do", "dom": "do", "dominican": "do", "dominican republic": "do",
+    "gt": "gt", "gtm": "gt", "guatemala": "gt",
+    "hn": "hn", "hnd": "hn", "honduras": "hn",
+    "ni": "ni", "nic": "ni", "nicaragua": "ni",
+    "pr": "pr", "puerto rico": "pr",
+    "cu": "cu", "cub": "cu", "cuba": "cu",
+    "ht": "ht", "hti": "ht", "haiti": "ht",
+    "jm": "jm", "jamaica": "jm",
+    "tt": "tt", "trinidad": "tt",
+    "bs": "bs", "bahamas": "bs",
+    "bb": "bb", "barbados": "bb",
+    "gy": "gy", "guyana": "gy",
+    "aw": "aw", "aruba": "aw",
+    "curacao": "cw",
+    "za": "za", "zaf": "za", "south africa": "za", "dstv": "za",
     "ng": "ng", "nga": "ng", "nigeria": "ng",
     "gh": "gh", "gha": "gh", "ghana": "gh",
+    "ke": "ke", "ken": "ke", "kenya": "ke",
+    "ug": "ug", "uga": "ug", "uganda": "ug",
+    "tz": "tz", "tza": "tz", "tanzania": "tz",
+    "sn": "sn", "sen": "sn", "senegal": "sn",
+    "cm": "cm", "cmr": "cm", "cameroon": "cm",
+    "ci": "ci", "civ": "ci", "ivory coast": "ci",
+    "et": "et", "eth": "et", "ethiopia": "et",
+    "ao": "ao", "ago": "ao", "angola": "ao",
+    "mz": "mz", "moz": "mz", "mozambique": "mz",
+    "zw": "zw", "zwe": "zw", "zimbabwe": "zw",
+    "rw": "rw", "rwa": "rw", "rwanda": "rw",
+    "so": "so", "som": "so", "somalia": "so",
+    "sudan": "sd",
+    "congo": "cd",
     "in": "in", "ind": "in", "india": "in",
     "pk": "pk", "pak": "pk", "pakistan": "pk",
     "bd": "bd", "bgd": "bd", "bangladesh": "bd",
+    "lk": "lk", "lka": "lk", "sri lanka": "lk",
     "id": "id", "idn": "id", "indonesia": "id",
     "my": "my", "mys": "my", "malaysia": "my",
     "sg": "sg", "sgp": "sg", "singapore": "sg",
     "ph": "ph", "phl": "ph", "philippines": "ph",
     "th": "th", "tha": "th", "thailand": "th",
     "vn": "vn", "vnm": "vn", "vietnam": "vn",
+    "kh": "kh", "khm": "kh", "cambodia": "kh",
+    "laos": "la",
     "jp": "jp", "jpn": "jp", "japan": "jp",
-    "kr": "kr", "kor": "kr", "korea": "kr",
+    "kr": "kr", "kor": "kr", "korea": "kr", "south korea": "kr",
     "cn": "cn", "chn": "cn", "china": "cn",
     "hk": "hk", "hkg": "hk", "hong kong": "hk",
     "tw": "tw", "twn": "tw", "taiwan": "tw",
     "il": "il", "isr": "il", "israel": "il",
-    "ae": "ae", "uae": "ae",
-    "sa": "sa", "ksa": "sa", "saudi": "sa",
+    "ps": "ps", "pse": "ps", "palestine": "ps",
+    "ae": "ae", "uae": "ae", "emirates": "ae",
+    "sa": "sa", "ksa": "sa", "saudi": "sa", "saudi arabia": "sa",
     "eg": "eg", "egy": "eg", "egypt": "eg",
     "ma": "ma", "mar": "ma", "morocco": "ma",
+    "dz": "dz", "dza": "dz", "algeria": "dz",
+    "tn": "tn", "tun": "tn", "tunisia": "tn",
+    "ly": "ly", "lby": "ly", "libya": "ly",
     "qa": "qa", "qat": "qa", "qatar": "qa",
+    "kw": "kw", "kwt": "kw", "kuwait": "kw",
+    "om": "om", "omn": "om", "oman": "om",
+    "bh": "bh", "bhr": "bh", "bahrain": "bh",
+    "ye": "ye", "yem": "ye", "yemen": "ye",
     "iq": "iq", "irq": "iq", "iraq": "iq",
     "jo": "jo", "jor": "jo", "jordan": "jo",
     "lb": "lb", "lbn": "lb", "lebanon": "lb",
-    "ge": "ge", "georgia": "ge",
+    "sy": "sy", "syr": "sy", "syria": "sy",
+    "ir": "ir", "irn": "ir", "iran": "ir",
+    "afg": "af", "afghanistan": "af",
+    "ge": "ge", "geo": "ge", "georgia": "ge",
     "az": "az", "aze": "az", "azerbaijan": "az",
     "am": "am", "arm": "am", "armenia": "am",
-    "jm": "jm", "jamaica": "jm",
+    "kz": "kz", "kaz": "kz", "kazakhstan": "kz",
+    "kg": "kg", "kgz": "kg", "kyrgyzstan": "kg",
+    "uz": "uz", "uzb": "uz", "uzbekistan": "uz",
+    "tj": "tj", "tjk": "tj", "tajikistan": "tj",
 }
 KNOWN_EPG_COUNTRIES = set(COUNTRY_ALIASES.values())
 SHORT_COUNTRY_CODES = "|".join(sorted((k for k in COUNTRY_ALIASES if len(k) <= 3), key=len, reverse=True))
 LONG_COUNTRY_NAMES = "|".join(sorted((re.escape(k) for k in COUNTRY_ALIASES if len(k) > 3), key=len, reverse=True))
 
-EXTRA_TRAILING_CODES = {"lam", "doc", "afg", "af", "kh", "car", "cub", "krd", "ir", "kz", "kg", "uz", "tj", "so", "lk", "py"}
+# open-epg.com tiedostonimien (ilman .xml.gz ja välilyöntejä) -> 2-kirjaiminen maakoodi
+OPEN_EPG_SLUG_TO_COUNTRY = {
+    re.sub(r"[^a-z]", "", k.lower()): v for k, v in COUNTRY_ALIASES.items()
+}
+OPEN_EPG_SLUG_TO_COUNTRY.update({
+    "unitedarabemirates": "ae",
+    "greatbritain": "uk",
+    "britain": "uk",
+    "czechrepublic": "cz",
+    "bosniaandherzegovina": "ba",
+    "bosniaherzegovina": "ba",
+    "northmacedonia": "mk",
+    "cotedivoire": "ci",
+    "trinidadandtobago": "tt",
+    "democraticrepublicofthecongo": "cd",
+    "drcongo": "cd",
+    "dominicanrep": "do",
+    "dominicana": "do",
+    "republicadominicana": "do",
+    "hongkong": "hk",
+    "southkorea": "kr",
+    "northkorea": "kp",
+    "newzealand": "nz",
+    "southafrica": "za",
+    "saudiarabia": "sa",
+    "srilanka": "lk",
+    "costarica": "cr",
+    "elsalvador": "sv",
+    "puertorico": "pr",
+    "unitedstates": "us",
+    "unitedkingdom": "uk",
+})
+
+# Alueelliset ryhmät, jotka voivat hyödyntää useamman maan open-epg-tiedostoja
+REGIONAL_GROUP_COUNTRIES = [
+    (re.compile(r"\b(?:gulf|osn|mbc|arabic|bein|thamanya)\b", re.IGNORECASE),
+     ["ae", "sa", "qa", "eg", "kw", "om", "bh", "lb", "jo", "ps", "iq", "ma", "dz", "tn", "sy", "ly", "ye"]),
+    (re.compile(r"\bjordan\b.*\bpalestine\b|\bpalestine\b", re.IGNORECASE), ["jo", "ps"]),
+    (re.compile(r"\bcaribbean\b", re.IGNORECASE), ["jm", "do", "pr", "tt", "cu", "ht", "bs", "bb", "gy", "aw", "cw"]),
+    (re.compile(r"\b(?:latino|peliculas|culturales|noticias)\b", re.IGNORECASE),
+     ["mx", "co", "ar", "cl", "pe", "ve", "ec", "bo", "py", "uy", "cr", "sv", "pa", "do", "gt", "hn", "ni", "pr"]),
+    (re.compile(r"\bafrica\b", re.IGNORECASE),
+     ["za", "ng", "gh", "ke", "ug", "tz", "sn", "cm", "ci", "et", "ao", "mz", "zw", "rw", "so", "sd", "cd"]),
+    (re.compile(r"\bkurdistan\b", re.IGNORECASE), ["iq", "tr", "ir", "sy"]),
+]
+
+EXTRA_TRAILING_CODES = {"lam", "doc", "af", "car", "krd"}
 ALL_TRAILING_CODES = sorted(set(k for k in COUNTRY_ALIASES if len(k) <= 3) | EXTRA_TRAILING_CODES, key=len, reverse=True)
 ALL_TRAILING_UPPER_RE = re.compile(rf"\s+({'|'.join(c.upper() for c in ALL_TRAILING_CODES)})\+?\s*$")
 
-AMBIGUOUS_UPPER_WORDS = {"at", "be", "do", "in", "is", "it", "me", "my", "no", "id", "pa", "ma", "am", "us", "al", "ar", "bo"}
+AMBIGUOUS_UPPER_WORDS = {
+    "at", "be", "do", "in", "is", "it", "me", "my", "no", "id", "pa", "ma", "am",
+    "us", "al", "ar", "bo", "so", "et", "tn", "om", "ci", "bs", "bb", "tt",
+}
 COUNTRY_PRIORITY = {"fi": 0, "se": 1, "no": 1, "dk": 1, "uk": 2, "us": 2, "de": 3, "nl": 3, "fr": 3, "ca": 4, "ie": 4}
-LATAM_COUNTRIES = {"ar", "cl", "co", "pe", "mx", "uy", "bo", "ec", "ve", "cr", "sv", "pa", "do"}
-CYRILLIC_COUNTRIES = {"ru", "ua", "by", "bg", "rs", "mk"}
+LATAM_COUNTRIES = {"ar", "cl", "co", "pe", "mx", "uy", "bo", "ec", "ve", "cr", "sv", "pa", "do", "py", "gt", "hn", "ni"}
+CYRILLIC_COUNTRIES = {"ru", "ua", "by", "bg", "rs", "mk", "kz", "kg", "tj"}
 
 US_STATE_CODES = {
     "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL",
@@ -206,7 +319,7 @@ US_STATE_PREFIX_RE = re.compile(r"^([A-Z]{2})(?:-[A-Z]{2})?\s*\|\s*")
 US_GROUP_END_RE = re.compile(r"\bUS$", re.IGNORECASE)
 
 ARABIC_GROUP_RE = re.compile(
-    r"\b(?:arabic|ar\s+north|al-majd|bein|osn|shahid|rotana|mbc|egypt|saudi|qatar|iraq|jordan|lebanon|morocco|algeria|tunisia|syria|kuwait|oman|bahrain|gulf|thamanya)\b",
+    r"\b(?:arabic|ar\s+north|al-majd|bein|osn|shahid|rotana|mbc|egypt|saudi|qatar|iraq|jordan|palestine|lebanon|morocco|algeria|tunisia|syria|kuwait|oman|bahrain|gulf|thamanya|sudan)\b",
     re.IGNORECASE,
 )
 US_LOCAL_GROUP_RE = re.compile(
@@ -225,7 +338,6 @@ EXTRA_FOLD_MAP = str.maketrans({
     "ø": "o", "æ": "ae", "ß": "ss", "ł": "l", "đ": "d", "ı": "i", "ð": "d", "þ": "th",
 })
 
-# Kyrillisen tekstin translitterointi venäjän/ukrainan/bulgarian/valko-venäjän kanaville
 CYRILLIC_TRANSLIT = str.maketrans({
     "а": "a", "б": "b", "в": "v", "г": "g", "ґ": "g", "д": "d", "е": "e", "є": "ye",
     "ё": "e", "ж": "zh", "з": "z", "и": "i", "і": "i", "ї": "yi", "й": "y", "к": "k",
@@ -235,7 +347,6 @@ CYRILLIC_TRANSLIT = str.maketrans({
 })
 HAS_CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
 
-# Brändimuutokset ja yleiset nimierot (M3U -> EPG)
 EXACT_BRAND_ALIASES = {
     ("fi", "cmoremax"): ["mtvmax"],
     ("fi", "cmorefirst"): ["mtvaitio"],
@@ -498,7 +609,6 @@ EXACT_BRAND_ALIASES = {
     ("si", "telem"): ["telemaribor"],
 }
 
-# Täytesanat ydinnimivertailua varten (vain saman maan sisällä)
 REGIONAL_AND_FILLER_WORDS = {
     "channel", "tv", "television", "network", "international", "intl", "int",
     "europe", "eu", "nordic", "scandinavia", "national", "regional", "central",
@@ -529,24 +639,29 @@ GENERIC_CROSS_COUNTRY_BLOCKLIST = {
     "action", "alpha", "amc", "antena", "arena", "axn", "boomerang", "bravo", "canal",
     "cartoonnetwork", "cartoonito", "cinema", "cinemax", "city", "classic", "comedy",
     "comedycentral", "crime", "discovery", "discoverychannel", "disney", "disneychannel",
-    "dmax", "drama", "entertainment", "espn", "family", "film", "filmbox", "fox",
-    "global", "gold", "hbo", "hgtv", "history", "historychannel", "hits", "horror",
-    "id", "investigationdiscovery", "kanal", "kids", "lifetime", "max", "mega", "metro",
-    "movie", "movies", "mtv", "music", "nationalgeographic", "news", "nickelodeon",
-    "nickjr", "nicktoons", "nova", "one", "paramount", "paramountnetwork", "play",
-    "pop", "premiere", "prima", "prime", "puls", "quest", "reality", "relax", "romance",
-    "rtl", "sat1", "science", "scifi", "series", "show", "sky", "sony", "sport",
-    "sports", "star", "starchannel", "starz", "syfy", "tlc", "tnt", "travel",
-    "travelchannel", "universal", "vh1", "vice", "warner", "warnertv", "world",
+    "dmax", "drama", "eentertainment", "entertainment", "espn", "eurosport", "eurosport1",
+    "eurosport2", "family", "film", "filmbox", "fox", "global", "gold", "hbo", "hgtv",
+    "history", "historychannel", "hits", "horror", "id", "investigationdiscovery", "kanal",
+    "kids", "lifetime", "max", "mega", "metro", "movie", "movies", "mtv", "music",
+    "nationalgeographic", "news", "nickelodeon", "nickjr", "nicktoons", "nova", "one",
+    "paramount", "paramountnetwork", "play", "pop", "premiere", "prima", "prime", "puls",
+    "quest", "reality", "relax", "romance", "rtl", "sat1", "science", "scifi", "series",
+    "show", "sky", "skyshowcase", "sony", "sport", "sports", "star", "starchannel",
+    "starz", "syfy", "tlc", "tnt", "travel", "travelchannel", "universal", "vh1", "vice",
+    "warner", "warnertv", "world",
 }
 
-# M3U-parsinnan regex-lausekkeet
+# M3U- ja EPG-parsinnan regex-lausekkeet
 EXTINF_NAME_RE = re.compile(r'#EXTINF:[^,"]*(?:"[^"]*"[^,"]*)*,(.*)')
 TVG_ID_RE = re.compile(r'tvg-id="([^"]*)"', re.IGNORECASE)
 TVG_NAME_RE = re.compile(r'tvg-name="([^"]*)"', re.IGNORECASE)
 GROUP_TITLE_RE = re.compile(r'group-title="([^"]*)"', re.IGNORECASE)
 VOD_URL_RE = re.compile(r"(/movie/|/series/|\.(mp4|mkv|avi|mov|m4v)(\?|$))", re.IGNORECASE)
 URL_SANITIZE_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+OPEN_EPG_LINK_RE = re.compile(
+    r"(?:https?://(?:www\.)?open-epg\.com)?/files/([a-z0-9_\-]+\.xml\.gz)",
+    re.IGNORECASE,
+)
 DUMMY_IDS = {"", "0", "none", "null", "n/a", "na", "-", "dummy", "unknown", "undefined"}
 SEPARATOR_NAME_RE = re.compile(
     r"^(?:[-=]{2,}|[=*#_~]{3,}|-=|[▁▂▃▄▅▆▇█\s]{2,}).*(?:[-=]{2,}|[=*#_~]{3,}|=-|[▁▂▃▄▅▆▇█\s]{2,})$"
@@ -560,12 +675,10 @@ EPG_LEADING_TAG_RE = re.compile(
 )
 IS_247_RE = re.compile(r"\b(?:24[/*x\-]7|7/24)\b", re.IGNORECASE)
 
-# Pystyviivaiset kieli-/kategoriaetuliitteet (esim. |HINDI|, |BANGLA|UK|, |TAMIL|, Music |)
 PIPE_CATEGORY_PREFIX_RE = re.compile(r"^(?:\|[A-Za-z0-9\s/&\-]{1,20})+\|\s*")
 WORD_PIPE_PREFIX_RE = re.compile(r"^(?:Music|LIGA\s+MX|STIRR)\s*\|\s*", re.IGNORECASE)
 NOW_HK_PREFIX_RE = re.compile(r"^\(Now-HK\)\s*", re.IGNORECASE)
 
-# USA:n FCC-kutsumerkit (4-kirjaimiset sekä tunnetut 3-kirjaimiset)
 KNOWN_3LETTER_CALLSIGNS = {
     "KGO", "KGW", "KHQ", "KOB", "KSL", "KYW", "WGN", "WHA", "WHO", "WIS", "WJZ", "WLS", "WMC", "WOR", "WRC", "WSB",
 }
@@ -583,13 +696,18 @@ US_CALLSIGN_BARE_RE = re.compile(
 US_CALLSIGN_EPG_RE = re.compile(
     r"(?:^|[.\-_\s(])([KW][A-Z]{2,3})(?:[-.]?(?:TV|CD|LD|LP|CA))?(?:[-.\s]?(?:DT|CD|LD|D|L)(\d)|\.(\d))?(?=$|[.\-_\s)])"
 )
+OPEN_EPG_US_GLUED_RE = re.compile(
+    r"^(?:ABC|CBS|NBC|FOX|CW|MY|PBS|Univision|Telemundo)\d*([KW][A-Z]{3})(?:(?:DT|CD|LD|D)(\d))?(?=[A-Z][a-z]|\d|\.|$)"
+)
 US_NET_TAG_RE = re.compile(r"\b(ABC|CBS|NBC|FOX|CW|PBS|MY|UNIVISION|TELEMUNDO)\b", re.IGNORECASE)
+US_RADIO_EPG_RE = re.compile(
+    r"(?:^|[.\-_\s])(?:fm|am|radio|newsradio)(?:$|[.\-_\s])|\d+(?:\.\d+)?(?:fm|am)\b|^\d{3,4}\.",
+    re.IGNORECASE,
+)
 
-# Plex / FAST -kanavien etuliite- ja alaotsikkosiivous
 FAST_PREFIX_RE = re.compile(r"^(?:FILMRISE|AMC|Pluto\s*TV|Tubi|STIRR)\s*[:\-]?\s+", re.IGNORECASE)
 FAST_BY_SUFFIX_RE = re.compile(r"\s+(?:(?:presented|powered)\s+)?by\s+.+$", re.IGNORECASE)
 
-# Metatietosulkeet (ml. Nordic1:n [Mulit-Audio], Thaimaan [Thai-ENG]/(Truevision), LatAm (Movil))
 META_BRACKET_RE = re.compile(
     r"[\[\(][^\]\)]*(?:mul(?:ti|it)[\s\-]*(?:sub|audio)|only\s+on|only\s+available|live\s+during|"
     r"live\s+matches|backup|bkp|no\s*epg|tubi|multisub|multiaudio|kayo|truevision|aisplay|"
@@ -604,11 +722,9 @@ EMPTY_BRACKETS_RE = re.compile(r"[\[\(]\s*[\]\)]")
 PLEX_STAR_TAG_RE = re.compile(r"\s+\*[KU]\b", re.IGNORECASE)
 LATAM_OPC_RE = re.compile(r"\b(?:opc\.?\s*\d+|#\d+)\b", re.IGNORECASE)
 
-# Sanaan kiinni liimautuneet isot laatutagit (esim. Rai 2HD, апострофSD, TV CidadeFHD)
 STUCK_QUALITY_RE = re.compile(r"(?<=[a-zа-яіїєґ0-9])(?:FHD|UHD|HD|SD)\b")
 SLOVENIA_TYPO_RE = re.compile(r"\s+Sl\s*$")
 
-# Koristemerkkien, etuliitteiden, laatutagien ja maapäätteiden tunnistus
 LEADING_DECOR_RE = re.compile(r"^[\s★☆✦●•▪►▸▶»«|┃│¦\-–—_.:/+*#⚡🔥]+")
 TRAILING_DECOR_RE = re.compile(r"[\s★☆✦●•▪►▸▶»«|┃│¦\-–—_.*#⚡🔥]+$")
 LEAD_NUM_RE = re.compile(r"^\d{1,4}[\s.\-:]+(?=[a-z])")
@@ -639,7 +755,6 @@ QUALITY_TAG_RE = re.compile(
 )
 SAT_TAG_RE = re.compile(r"(?<![^\W_])sat(?![^\W_])", re.IGNORECASE)
 
-# Ei-lineaariset kanavat raportointia varten (tapahtumastriimit, 24/7, aikuisviihde, radiot, operaattoriloopit)
 NON_LINEAR_NAME_RE = re.compile(
     r"(?:\b24[/*x\-]7\b|\b7/24\b|\bppv\b|\bevents?\s*only\b|\blive\s+during\s+events|\blive\s+matches\s+only|"
     r"\bsolo\s+eventos\b|\bno\s+(?:scheduled\s+)?event\b|\bxxx\b|\badult\b|\(18\+\)|"
@@ -674,10 +789,16 @@ NON_LINEAR_GROUP_RE = re.compile(
 @contextlib.contextmanager
 def open_xml_stream(path: str):
     with open(path, "rb") as probe:
-        magic = probe.read(2)
-    raw = gzip.open(path, "rb") if magic == b"\x1f\x8b" else open(path, "rb")
+        magic = probe.read(128)
+    is_gz = magic[:2] == b"\x1f\x8b"
+    if not is_gz and magic.lstrip()[:15].lower().startswith((b"<!doctype html", b"<html")):
+        raise RuntimeError("Palvelin palautti HTML-sivun XML-tiedoston sijaan.")
+    raw = gzip.open(path, "rb") if is_gz else open(path, "rb")
     try:
         with io.BufferedReader(raw, buffer_size=IO_BUFFER_BYTES) as reader:
+            head = reader.peek(128).lstrip()[:15].lower()
+            if head.startswith((b"<!doctype html", b"<html")) or not head:
+                raise RuntimeError("Tiedosto on tyhjä tai ei ole kelvollinen XMLTV-opas.")
             yield reader
     finally:
         raw.close()
@@ -796,7 +917,6 @@ def is_valid_us_callsign(cs: str, in_parens: bool = False) -> bool:
 
 
 def extract_us_callsign(text: str, is_local_group: bool = False):
-    """Poimii USA:n paikalliskanavan FCC-kutsumerkin, alakanavan ja verkkomerkin (esim. CW)."""
     net_m = US_NET_TAG_RE.search(text)
     net = net_m.group(1).lower() if net_m else ""
 
@@ -824,7 +944,6 @@ def strip_country_prefix(raw_name: str, is_arabic_ctx: bool = False):
     flag_country, text = extract_and_strip_flags(raw_name)
     text = text.strip()
 
-    # Intian |HINDI|, |BANGLA|UK|, |TAMIL| jne. ennen koristemerkkien siivousta
     text = PIPE_CATEGORY_PREFIX_RE.sub("", text).strip()
     text = WORD_PIPE_PREFIX_RE.sub("", text).strip()
 
@@ -868,7 +987,7 @@ def strip_upper_space_prefix(text: str):
 
 
 def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
-    """Päättelee M3U-kanavan maan luotettavasti."""
+    """Päättelee M3U-kanavan maan luotettavasti (ml. arabi- ja Afrikka-ryhmät)."""
     if IS_247_RE.search(ch_name):
         return ""
 
@@ -891,25 +1010,7 @@ def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
     if c:
         return c
 
-    if group_title and not is_arabic_ctx:
-        gt_clean = SHORT_META_BRACKET_RE.sub(" ", group_title).strip()
-        m_gt_end = TRAILING_COUNTRY_UPPER_RE.search(gt_clean)
-        if m_gt_end:
-            code_low = m_gt_end.group(1).lower()
-            if code_low in COUNTRY_ALIASES:
-                return COUNTRY_ALIASES[code_low]
-
-        c, cleaned_group = strip_country_prefix(gt_clean, is_arabic_ctx=False)
-        if c:
-            return c
-        m_long = GROUP_COUNTRY_NAME_RE.search(cleaned_group)
-        if m_long:
-            return COUNTRY_ALIASES.get(m_long.group(1).lower(), "")
-        for token in re.split(r"[\s:|\-–—•┃│/\[\]\(\)]+", cleaned_group):
-            t_low = token.lower()
-            if t_low in COUNTRY_ALIASES and (len(t_low) >= 3 or t_low not in AMBIGUOUS_UPPER_WORDS):
-                return COUNTRY_ALIASES[t_low]
-
+    # Tarkista kanavan omasta nimestä loppupään maatunniste ennen yleistä alueryhmää (esim. [Africa] -> KE/NG/GH/ZA)
     no_quality = strip_meta_and_quality(ch_name)
     m_trail_br = TRAILING_COUNTRY_BRACKET_RE.search(no_quality)
     if m_trail_br:
@@ -921,11 +1022,37 @@ def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
     if m_trail_up:
         before = no_quality[:m_trail_up.start()].strip()
         code_low = m_trail_up.group(1).lower()
-        if is_arabic_ctx and code_low in {"ar", "al"}:
-            return ""
-        if before and not (code_low == "id" and before.lower().endswith("discovery")):
-            if not (code_low in AMBIGUOUS_UPPER_WORDS and no_quality.isupper() and len(before.split()) < 2):
-                return COUNTRY_ALIASES.get(code_low, "")
+        if not (is_arabic_ctx and code_low in {"ar", "al"}):
+            if before and not (code_low == "id" and before.lower().endswith("discovery")):
+                if not (code_low in AMBIGUOUS_UPPER_WORDS and no_quality.isupper() and len(before.split()) < 2):
+                    return COUNTRY_ALIASES.get(code_low, "")
+
+    # Tarkista ryhmän nimi (arabi-kontekstissa estetään vain AR->Argentina ja AL->Albania)
+    if group_title:
+        gt_clean = SHORT_META_BRACKET_RE.sub(" ", group_title).strip()
+        m_gt_end = TRAILING_COUNTRY_UPPER_RE.search(gt_clean)
+        if m_gt_end:
+            code_low = m_gt_end.group(1).lower()
+            if code_low in COUNTRY_ALIASES and not (is_arabic_ctx and code_low in {"ar", "al"}):
+                return COUNTRY_ALIASES[code_low]
+
+        c, cleaned_group = strip_country_prefix(gt_clean, is_arabic_ctx=is_arabic_ctx)
+        if c:
+            return c
+        m_long = GROUP_COUNTRY_NAME_RE.search(cleaned_group)
+        if m_long:
+            return COUNTRY_ALIASES.get(m_long.group(1).lower(), "")
+        for token in re.split(r"[\s:|\-–—•┃│/\[\]\(\)]+", cleaned_group):
+            t_low = token.lower()
+            if is_arabic_ctx and t_low in {"ar", "al"}:
+                continue
+            if t_low in COUNTRY_ALIASES and (len(t_low) >= 3 or t_low not in AMBIGUOUS_UPPER_WORDS):
+                return COUNTRY_ALIASES[t_low]
+
+    # Tarkista kanavan nimestä pitkä maan nimi (esim. "Libya 218", "Sudan Blue Nile", "Palestine News")
+    m_ch_long = GROUP_COUNTRY_NAME_RE.search(no_quality)
+    if m_ch_long:
+        return COUNTRY_ALIASES.get(m_ch_long.group(1).lower(), "")
 
     _, ch_no_decor = extract_and_strip_flags(ch_name)
     c, _ = strip_upper_space_prefix(LEADING_DECOR_RE.sub("", ch_no_decor).strip())
@@ -941,7 +1068,6 @@ def make_name_signature(
     allow_space_prefix: bool = False,
     amp_as_and: bool = False,
 ):
-    """Palauttaa (norm, core_norm, core_tokens, digit_sig, has_plus) Unicode-turvallisesti."""
     text = EPG_LEADING_TAG_RE.sub("", raw_name.strip())
     _, text = strip_country_prefix(text, is_arabic_ctx=(expected_country == ""))
     cleaned = strip_meta_and_quality(text, country=expected_country)
@@ -951,12 +1077,13 @@ def make_name_signature(
         m_tu = ALL_TRAILING_UPPER_RE.search(cleaned)
         if m_tu:
             code_low = m_tu.group(1).lower()
+            tw_code = COUNTRY_ALIASES.get(code_low, "")
             before = cleaned[:m_tu.start()].strip()
             if not before:
                 break
             if code_low == "id" and before.lower().endswith("discovery"):
                 break
-            if code_low in AMBIGUOUS_UPPER_WORDS and cleaned.isupper() and len(before.split()) < 2:
+            if tw_code != expected_country and code_low in AMBIGUOUS_UPPER_WORDS and cleaned.isupper() and len(before.split()) < 2:
                 break
             cleaned = strip_meta_and_quality(before, country=expected_country)
             continue
@@ -1002,7 +1129,6 @@ def make_name_signature(
 
 
 def make_all_signatures(raw_name: str, expected_country: str = "", allow_space_prefix: bool = False) -> list:
-    """Tuottaa ensisijaisen allekirjoituksen sekä &- ja kyrillinen->latina -muunnokset."""
     sigs = []
     s1 = make_name_signature(raw_name, expected_country=expected_country, allow_space_prefix=allow_space_prefix, amp_as_and=False)
     if s1[0]:
@@ -1094,6 +1220,47 @@ def urlopen_with_retry(url: str, timeout: int = 60, retries: int = 3, sensitive:
                 raise
             print(f"Latausyritys {attempt}/{retries} epäonnistui ({err_text}). Yritetään uudelleen 8s kuluttua...")
             time.sleep(8)
+
+
+def discover_open_epg_sources() -> dict:
+    """Hakee open-epg.com/app/guides.php -sivulta kaikki julkiset .xml.gz-oppaat maittain."""
+    discovered = {}
+    unmapped = []
+    try:
+        print(f"Haetaan open-epg.com-opashakemisto ({OPEN_EPG_INDEX_URL})...")
+        with urlopen_with_retry(OPEN_EPG_INDEX_URL, timeout=45, retries=2) as resp:
+            raw = resp.read()
+            if resp.headers.get("Content-Encoding", "").lower() == "gzip" or raw[:2] == b"\x1f\x8b":
+                raw = gzip.decompress(raw)
+            html = raw.decode("utf-8", errors="ignore")
+
+        seen_files = set()
+        for fname in OPEN_EPG_LINK_RE.findall(html):
+            fname_clean = fname.strip()
+            key_low = fname_clean.lower()
+            if key_low in seen_files:
+                continue
+            seen_files.add(key_low)
+
+            base = re.sub(r"\.xml\.gz$", "", key_low)
+            slug = re.sub(r"[^a-z]", "", re.sub(r"\d+$", "", base))
+            cc = OPEN_EPG_SLUG_TO_COUNTRY.get(slug, "")
+            url = f"https://www.open-epg.com/files/{fname_clean}"
+            if cc:
+                discovered.setdefault(cc, []).append(url)
+            else:
+                unmapped.append(fname_clean)
+
+        if discovered:
+            total_files = sum(len(v) for v in discovered.values())
+            print(f"  Löydettiin {total_files} opastiedostoa ({len(discovered)} maata) open-epg.com-sivulta.")
+            if unmapped:
+                print(f"  (Tuntemattomia tiedostonimiä ohitettu: {', '.join(unmapped[:15])})")
+            return discovered
+    except Exception as e:
+        print(f"  VAROITUS: open-epg.com-hakemiston haku epäonnistui ({e}), käytetään varalistaa.")
+
+    return {k: list(v) for k, v in FALLBACK_OPEN_EPG_SOURCES.items()}
 
 
 def derive_xtream_epg_url(m3u_url: str) -> str:
@@ -1232,7 +1399,6 @@ def parse_m3u(url: str):
 
                 eff_country = entry["country"]
 
-                # USA:n paikalliskanavien FCC-kutsumerkki (ml. alakanavat D2/D3 ja verkko CW/NBC)
                 if eff_country in {"us", "ca"}:
                     is_loc = bool(US_LOCAL_GROUP_RE.search(group_title or ""))
                     cs, sub, net = extract_us_callsign(ch_name, is_local_group=is_loc)
@@ -1275,7 +1441,6 @@ def parse_m3u(url: str):
                             by_country_name.setdefault((eff_country, norm_e), set()).add(target_id)
                             for b_alias in expand_brand_aliases(eff_country, norm_e):
                                 by_country_name_alt.setdefault((eff_country, b_alias), set()).add(target_id)
-                                # Lisätään alias myös sigs-listaan, jotta core_norm (Taso 6) löytää esim. "(East)"-päätteet
                                 a_sig = make_name_signature(b_alias, expected_country=eff_country, allow_space_prefix=False)
                                 if a_sig[0] and a_sig not in entry["sigs"]:
                                     entry["sigs"].append(a_sig)
@@ -1424,14 +1589,12 @@ def scan_epg_source(
                         ]
                         channel_meta[orig_id] = (display_names, icons)
 
-                        # Taso 1: Manuaalinen custom_map.json
                         if orig_id_lower in custom_epg_to_targets:
                             seen_custom_epg.add(orig_id_lower)
                             for t_id in custom_epg_to_targets[orig_id_lower]:
                                 add_cand(t_id, 1, 0.0, orig_id)
 
                         if is_provider:
-                            # Taso 5: Palveluntarjoajan oma tarkka tvg-id ja nimi
                             if orig_id_lower in m3u_by_id_exact:
                                 for t_id in m3u_by_id_exact[orig_id_lower]:
                                     if t_id not in reserved_targets:
@@ -1448,7 +1611,6 @@ def scan_epg_source(
                                             if t_id not in reserved_targets:
                                                 add_cand(t_id, 5, 0.4, orig_id)
                         else:
-                            # Taso 2: Tarkka ID-osuma tai normalisoitu ID-slug
                             if orig_id_lower in m3u_by_id_exact:
                                 for t_id in m3u_by_id_exact[orig_id_lower]:
                                     if t_id not in reserved_targets:
@@ -1465,27 +1627,38 @@ def scan_epg_source(
                                         if t_id not in reserved_targets:
                                             add_cand(t_id, 4, 0.0, orig_id)
 
-                            # Taso 3.2–3.4: USA:n paikalliskanavien FCC-kutsumerkkiosuma (ml. alakanavat & CW/NBC-pari)
                             if epg_country == "us" and m3u_by_us_callsign:
-                                combined_upper = " ".join([orig_id] + display_names).upper()
-                                net_matches = {nm.group(1).lower() for nm in US_NET_TAG_RE.finditer(combined_upper)}
-                                for cs_src in [orig_id] + display_names:
-                                    for m_cs in US_CALLSIGN_EPG_RE.finditer(cs_src.upper()):
-                                        cs = m_cs.group(1)
-                                        if not is_valid_us_callsign(cs, in_parens=True):
-                                            continue
-                                        sub = m_cs.group(2) or m_cs.group(3) or ""
-                                        if sub == "1":
-                                            sub = ""
+                                combined_raw = " ".join([orig_id] + display_names)
+                                if not US_RADIO_EPG_RE.search(combined_raw):
+                                    is_tv_local = ".us_locals" in orig_id_lower
+                                    base_sr = 0.15 if is_tv_local else 0.25
+                                    net_matches = {nm.group(1).lower() for nm in US_NET_TAG_RE.finditer(combined_raw)}
+                                    found_cs = set()
+
+                                    for cs_src in [orig_id] + display_names:
+                                        for m_cs in US_CALLSIGN_EPG_RE.finditer(cs_src.upper()):
+                                            cs = m_cs.group(1)
+                                            if is_valid_us_callsign(cs, in_parens=True):
+                                                sub = m_cs.group(2) or m_cs.group(3) or ""
+                                                found_cs.add((cs, "" if sub == "1" else sub))
+
+                                    m_glued = OPEN_EPG_US_GLUED_RE.match(orig_id)
+                                    if m_glued:
+                                        cs = m_glued.group(1)
+                                        if is_valid_us_callsign(cs, in_parens=True):
+                                            sub = m_glued.group(2) or ""
+                                            found_cs.add((cs, "" if sub == "1" else sub))
+
+                                    for cs, sub in found_cs:
                                         if (cs, sub) in m3u_by_us_callsign:
                                             for t_id in m3u_by_us_callsign[(cs, sub)]:
                                                 if t_id not in reserved_targets:
-                                                    add_cand(t_id, 3, 0.2, orig_id)
+                                                    add_cand(t_id, 3, base_sr, orig_id)
                                         for nm in net_matches:
                                             if (cs, nm) in m3u_by_us_callsign_net:
                                                 for t_id in m3u_by_us_callsign_net[(cs, nm)]:
                                                     if t_id not in reserved_targets:
-                                                        add_cand(t_id, 3, 0.4, orig_id)
+                                                        add_cand(t_id, 3, base_sr + 0.2, orig_id)
 
                             raw_names = list(display_names)
                             id_as_name = epg_id_to_name(orig_id)
@@ -1500,19 +1673,16 @@ def scan_epg_source(
                                     if not norm:
                                         continue
 
-                                    # Taso 3: Tarkka maa + nimi
                                     if epg_country and (epg_country, norm) in m3u_by_country_name:
                                         for t_id in m3u_by_country_name[(epg_country, norm)]:
                                             if t_id not in reserved_targets:
                                                 add_cand(t_id, 3, 0.0, orig_id)
 
-                                    # Taso 4: Brändialias / etuliitteen ja FAST-nimien siivous
                                     if epg_country and (epg_country, norm) in m3u_by_country_name_alt:
                                         for t_id in m3u_by_country_name_alt[(epg_country, norm)]:
                                             if t_id not in reserved_targets:
                                                 add_cand(t_id, 4, 0.1, orig_id)
 
-                                    # Taso 8: Maaton täsmäosuma tai turvallinen kansainvälinen täsmävarahaku
                                     if norm in m3u_by_name_nocountry and (len(norm) >= 4 or norm.startswith("247")):
                                         for t_id in m3u_by_name_nocountry[norm]:
                                             if t_id not in reserved_targets:
@@ -1558,7 +1728,6 @@ def scan_epg_source(
                 all_meta[(source_name, best_orig)] = channel_meta[best_orig]
             improved += 1
 
-    # Tasot 6–7: Ydinnimi ja tiukka sumea haku vain taso 1–5 ulkopuolisille
     if not is_provider and (epg_core_index or epg_token_index):
         for t_id, info in all_channels.items():
             if t_id in reserved_targets or not info["country"] or not info["sigs"]:
@@ -1637,6 +1806,7 @@ def write_final_epg(
 
     tmp_output = output_path + ".tmp"
     max_future_5d = (datetime.now(timezone.utc) + timedelta(days=5)).strftime("%Y%m%d")
+    max_future_3d = (datetime.now(timezone.utc) + timedelta(days=3)).strftime("%Y%m%d")
 
     def render(compresslevel: int, max_start_date: str = "") -> tuple:
         prog_count = 0
@@ -1707,6 +1877,10 @@ def write_final_epg(
         if out_size_mb > MAX_OUTPUT_MB:
             print(f"Tiedosto edelleen {out_size_mb:.1f} Mt > {MAX_OUTPUT_MB} Mt, rajataan 5 päivän oppaaseen...")
             prog_count, out_size_mb = render(compresslevel=9, max_start_date=max_future_5d)
+
+        if out_size_mb > MAX_OUTPUT_MB:
+            print(f"Tiedosto edelleen {out_size_mb:.1f} Mt > {MAX_OUTPUT_MB} Mt, rajataan 3 päivän oppaaseen...")
+            prog_count, out_size_mb = render(compresslevel=9, max_start_date=max_future_3d)
 
         if out_size_mb > MAX_OUTPUT_MB:
             raise RuntimeError(f"Valmis {output_path} ylittää GitHubin 100 Mt rajan ({out_size_mb:.1f} Mt).")
@@ -1781,6 +1955,8 @@ def build_filtered_epg():
         all_channels,
     ) = parse_m3u(M3U_URL)
 
+    open_epg_sources = discover_open_epg_sources()
+
     global_best = {}
     all_meta = {}
     source_files = {}
@@ -1838,20 +2014,26 @@ def build_filtered_epg():
         # 1. Päälähde: epgshare01
         fetch_and_scan("epgshare01", 0, EPG_PRIMARY_SOURCE, fatal=True)
 
-        # 2. Täydentävät open-epg.com-lähteet maille, joista puuttuu taso 1–4 tarkkoja osumia
+        # 2. Täydentävät open-epg.com-lähteet kaikille maille ja alueryhmille, joista puuttuu taso 1–4 osumia
         need_by_country = {}
         for t_id, ch in all_channels.items():
-            c = ch["country"]
-            if not c or c not in OPEN_EPG_SOURCES:
-                continue
             prev = global_best.get(t_id)
             if prev is not None and prev[0][0] <= 4:
                 continue
             if is_non_linear_channel(t_id, ch):
                 continue
-            need_by_country[c] = need_by_country.get(c, 0) + 1
 
-        if any(IS_247_RE.search(ch["name"]) for ch in all_channels.values()):
+            c = ch["country"]
+            if c and c in open_epg_sources:
+                need_by_country[c] = need_by_country.get(c, 0) + 1
+
+            for grp_re, extra_ccs in REGIONAL_GROUP_COUNTRIES:
+                if grp_re.search(ch["group"]):
+                    for ec in extra_ccs:
+                        if ec in open_epg_sources:
+                            need_by_country[ec] = need_by_country.get(ec, 0) + 1
+
+        if any(IS_247_RE.search(ch["name"]) for ch in all_channels.values()) and "us" in open_epg_sources:
             need_by_country.setdefault("us", 1)
 
         needed_countries = sorted(
@@ -1861,7 +2043,11 @@ def build_filtered_epg():
         if needed_countries:
             print(f"\nTäydennetään open-epg.com-lähteistä ({len(needed_countries)} maata): {', '.join(needed_countries)}")
             for c in needed_countries:
-                fetch_and_scan(f"open-epg:{c}", 1, OPEN_EPG_SOURCES[c], default_country=c, fatal=False)
+                urls = open_epg_sources[c]
+                for idx, url in enumerate(urls, start=1):
+                    src_label = f"open-epg:{c}" if len(urls) == 1 else f"open-epg:{c}_{idx}"
+                    fetch_and_scan(src_label, 1, url, default_country=c, fatal=False)
+                    time.sleep(0.25)
 
         # 3. Palveluntarjoajan oma xmltv.php
         provider_epg = derive_xtream_epg_url(M3U_URL)
