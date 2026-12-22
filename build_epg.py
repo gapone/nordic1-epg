@@ -346,7 +346,6 @@ OPEN_EPG_SLUG_TO_COUNTRY.update({
     "rakuten": "_global",
 })
 
-# Ryhmäkohtaiset alueelliset varamaat (käytetään sekä open-epg-lataukseen että Taso 4.5 varahakuun)
 REGIONAL_GROUP_COUNTRIES = [
     (re.compile(r"\b(?:gulf|osn|mbc|arabic|bein|thamanya|al-majd)\b", re.IGNORECASE),
      ["ae", "sa", "qa", "eg", "kw", "om", "bh", "lb", "jo", "ps", "iq", "ma", "dz", "tn", "sy", "ly", "ye"]),
@@ -424,7 +423,6 @@ CYRILLIC_TRANSLIT = str.maketrans({
 })
 HAS_CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
 
-# Suorat FCC-kutsumerkkikytkennät puuttuville US-paikallis-, Tubi- ja PBS-kanaville
 US_KNOWN_STATION_CALLSIGNS = {
     "fox5newyork": ("WNYW", "", "fox"),
     "fox11losangeles": ("KTTV", "", "fox"),
@@ -619,8 +617,8 @@ EXACT_BRAND_ALIASES = {
     ("my", "chu"): ["channelu"],
     ("my", "sportsspotv"): ["spotv"],
     ("my", "sportsspotv2"): ["spotv2"],
-    ("ru", "1kanal"): ["pervyykanal", "pervyjkanal", "pervykanal", "1tv"],
-    ("ru", "5kanal"): ["pyatyykanal", "pyatyjkanal", "5tv"],
+    ("ru", "1kanal"): ["pervyykanal", "pervyjkanal", "pervykanal", "1tv", "pervyj"],
+    ("ru", "5kanal"): ["pyatyykanal", "pyatyjkanal", "5tv", "pyatyj"],
     ("ru", "8kanal"): ["8kanal", "vosmoykanal"],
     ("ru", "russia1"): ["rossiya1"],
     ("ru", "tvcenter"): ["tvts", "tvc", "tvtsentr"],
@@ -934,7 +932,8 @@ SLOVENIA_TYPO_RE = re.compile(r"\s+Sl\s*$")
 
 LEADING_DECOR_RE = re.compile(r"^[\s★☆✦●•▪►▸▶»«|┃│¦\-–—_.:/+*#⚡🔥]+")
 TRAILING_DECOR_RE = re.compile(r"[\s★☆✦●•▪►▸▶»«|┃│¦\-–—_.*#⚡🔥]+$")
-LEAD_NUM_RE = re.compile(r"^\d{1,4}[\s.\-:]+(?=[a-z])")
+# Poistaa vain välimerkillä erotetut järjestysnumerot (esim. "101. Yle TV1"), säilyttää nimet kuten "1 Kanal"
+LEAD_NUM_RE = re.compile(r"^\d{1,4}\s*[.\-:)]+\s*(?=[a-z])")
 
 PUNCT_PREFIX_RE = re.compile(
     rf"^[\[\(\|┃│]?\s*({SHORT_COUNTRY_CODES})(?:/(?:{SHORT_COUNTRY_CODES}))?\s*[\]\)\|┃│]?\s*[:|\-–—•┃│/]+\s*",
@@ -1070,7 +1069,6 @@ def transliterate_cyrillic(text: str) -> str:
 
 
 def phonetic_fold_cis(norm: str) -> str:
-    """Yhdenmukaistaa venäjän/ukrainan yleisimmät latinalaiset translitterointierot."""
     if len(norm) < 5 or norm.isdigit():
         return ""
     s = norm.lower()
@@ -1305,7 +1303,6 @@ def extract_m3u_country(tvg_id: str, ch_name: str, group_title: str) -> str:
 
 
 def get_fallback_countries(ch_name: str, group_title: str, primary_country: str) -> list:
-    """Palauttaa turvalliset alueelliset varamaat monikansallisille ryhmille ja ulkomaankanaville."""
     fb = []
     gt = group_title or ""
 
@@ -1316,7 +1313,6 @@ def get_fallback_countries(ch_name: str, group_title: str, primary_country: str)
         if grp_re.search(gt):
             fb.extend(extra_ccs)
 
-    # Tunnetut ulkomaankanavat muiden maiden paketeissa
     if primary_country == "is":
         fb.extend(["no", "dk", "uk", "de", "fr", "us"])
     elif primary_country == "my":
@@ -1338,14 +1334,14 @@ def get_fallback_countries(ch_name: str, group_title: str, primary_country: str)
 
 
 def has_brand_conflict(m3u_name: str, orig_id: str) -> bool:
-    """Estää kilpailevien brändien väärät nimitörmäykset (esim. Sky Max -> SONY.MAX.HD.uk)."""
+    """Estää kilpailevien brändien väärät nimitörmäykset (ml. yhteenkirjoitetut ID:t kuten SonyMax.uk)."""
     mn = m3u_name.lower()
     oi = orig_id.lower()
     for a, b in BRAND_CONFLICT_PAIRS:
         a_in_m3u = bool(re.search(rf"\b{a}\b", mn))
         b_in_m3u = bool(re.search(rf"\b{b}\b", mn))
-        a_in_id = bool(re.search(rf"(?:^|[.\-_]){a}(?:$|[.\-_])", oi))
-        b_in_id = bool(re.search(rf"(?:^|[.\-_]){b}(?:$|[.\-_])", oi))
+        a_in_id = bool(re.search(rf"(?:^|[.\-_]){a}", oi))
+        b_in_id = bool(re.search(rf"(?:^|[.\-_]){b}", oi))
         if (a_in_m3u and b_in_id and not b_in_m3u) or (b_in_m3u and a_in_id and not a_in_m3u):
             return True
     return False
@@ -1468,7 +1464,6 @@ def _expand_once(country: str, norm: str) -> list:
     elif norm in {"h2", "h2history"}:
         aliases.append("history2")
 
-    # Euroopan ja LatAm:n FOX -> Star -brändimuutokset
     if country in EURO_STAR_COUNTRIES or country in LATAM_COUNTRIES or country == "":
         if norm == "fox":
             aliases.append("starchannel")
@@ -1495,7 +1490,6 @@ def _expand_once(country: str, norm: str) -> list:
 
 
 def expand_brand_aliases(country: str, norm: str) -> list:
-    """Tuottaa brändialiakset ja ketjuttaa yhden lisäkierroksen (esim. Premium-poisto -> dsports2/history2)."""
     out = []
     seen = {norm}
     first = _expand_once(country, norm)
@@ -1561,7 +1555,6 @@ def urlopen_with_retry(url: str, timeout: int = 60, retries: int = 3, sensitive:
 
 
 def discover_open_epg_sources() -> dict:
-    """Hakee open-epg.com/app/guides.php -sivulta kaikki julkiset .xml.gz-oppaat (maat + alueet + FAST)."""
     discovered = {}
     unmapped = []
     try:
@@ -1728,16 +1721,20 @@ def parse_m3u(url: str):
             if target_id:
                 country = extract_m3u_country(tvg_id, ch_name, group_title)
                 fb_countries = get_fallback_countries(ch_name, group_title, country)
+                id_slug = normalize_id_slug(tvg_id, country=country) if tvg_id else ""
                 entry = all_channels.setdefault(target_id, {
                     "name": ch_name or target_id,
                     "group": group_title or "(Ei ryhmää)",
                     "country": country,
                     "fb_countries": fb_countries,
+                    "id_slug": id_slug,
                     "aliases": [],
                     "sigs": [],
                 })
                 if not entry["country"] and country:
                     entry["country"] = country
+                if not entry["id_slug"] and id_slug:
+                    entry["id_slug"] = id_slug
                 for fc in fb_countries:
                     if fc not in entry["fb_countries"]:
                         entry["fb_countries"].append(fc)
@@ -1769,7 +1766,6 @@ def parse_m3u(url: str):
                             if base_id and not base_id.isdigit():
                                 by_id_exact.setdefault(base_id, set()).add(target_id)
 
-                    id_slug = normalize_id_slug(tvg_id, country=eff_country)
                     if eff_country and id_slug:
                         by_country_slug.setdefault((eff_country, id_slug), set()).add(target_id)
                         for b_alias in expand_brand_aliases(eff_country, id_slug):
@@ -1785,10 +1781,10 @@ def parse_m3u(url: str):
                         if sig[0] and sig not in entry["sigs"]:
                             entry["sigs"].append(sig)
 
-                    exact_norms = [s[0] for s in sigs_exact if s[0] and not s[0].isdigit()]
-                    stripped_norms = [s[0] for s in sigs_stripped if s[0] and not s[0].isdigit() and s[0] not in exact_norms]
+                    # Sallitaan numeronimet (esim. "7" AU, "324" ES) maakohtaisessa haussa, estetään yleishaussa
+                    exact_norms = [s[0] for s in sigs_exact if s[0]]
+                    stripped_norms = [s[0] for s in sigs_stripped if s[0] and s[0] not in exact_norms]
 
-                    # Suorat tunnetut US-asemien kutsumerkkikytkennät (Tubi/PBS/News)
                     if eff_country == "us":
                         for norm_e in exact_norms:
                             if norm_e in US_KNOWN_STATION_CALLSIGNS:
@@ -1800,7 +1796,7 @@ def parse_m3u(url: str):
                     if eff_country:
                         for norm_e in exact_norms:
                             by_country_name.setdefault((eff_country, norm_e), set()).add(target_id)
-                            if eff_country in CIS_PHONETIC_COUNTRIES:
+                            if eff_country in CIS_PHONETIC_COUNTRIES and not norm_e.isdigit():
                                 pf = phonetic_fold_cis(norm_e)
                                 if pf:
                                     by_cis_phonetic.setdefault((eff_country, pf), set()).add(target_id)
@@ -1810,7 +1806,7 @@ def parse_m3u(url: str):
                                 a_sig = make_name_signature(b_alias, expected_country=eff_country, allow_space_prefix=False)
                                 if a_sig[0] and a_sig not in entry["sigs"]:
                                     entry["sigs"].append(a_sig)
-                            if len(norm_e) >= 5 and norm_e not in GENERIC_CROSS_COUNTRY_BLOCKLIST:
+                            if len(norm_e) >= 5 and not norm_e.isdigit() and norm_e not in GENERIC_CROSS_COUNTRY_BLOCKLIST:
                                 by_global_exact.setdefault(norm_e, set()).add(target_id)
 
                         for norm_s in stripped_norms:
@@ -1827,7 +1823,7 @@ def parse_m3u(url: str):
                                         by_global_exact.setdefault(fv_n, set()).add(target_id)
                     else:
                         for norm_e in exact_norms:
-                            if len(norm_e) >= 3:
+                            if len(norm_e) >= 3 and not norm_e.isdigit():
                                 by_name_nocountry.setdefault(norm_e, set()).add(target_id)
                                 for b_alias in expand_brand_aliases("", norm_e):
                                     by_name_nocountry.setdefault(b_alias, set()).add(target_id)
@@ -1837,7 +1833,6 @@ def parse_m3u(url: str):
                                     if fv_n and not fv_n.isdigit() and len(fv_n) >= 4:
                                         by_name_nocountry.setdefault(fv_n, set()).add(target_id)
 
-                    # Alueelliset varamaat (esim. LAM -> mx/co/ar/cl/pe/us, OSN/Gulf -> ae/sa/qa/eg, Malaysia CH5/8/U -> sg)
                     if entry["fb_countries"]:
                         fb_norms = list(exact_norms)
                         for fast_v in generate_fast_variants(candidate_name):
@@ -1948,11 +1943,23 @@ def scan_epg_source(
     seen_custom_epg = set()
     is_mjh = source_name.startswith("mjh:")
 
-    def add_cand(target_id: str, tier: int, subrank: float, orig_id: str):
+    def add_cand(target_id: str, tier: int, subrank: float, orig_id: str, o_slug: str = ""):
         if tier > 1 and not is_provider:
             ch_info = all_channels.get(target_id)
-            if ch_info and has_brand_conflict(ch_info["name"], orig_id):
-                return
+            if ch_info:
+                if has_brand_conflict(ch_info["name"], orig_id):
+                    return
+                if tier in (3, 4) and o_slug:
+                    t_slug = ch_info.get("id_slug", "")
+                    if len(t_slug) >= 4:
+                        o_base = re.sub(r"(?:dt|ld|cd|lp)\d*$", "", o_slug)
+                        if (
+                            t_slug == o_slug
+                            or t_slug in o_slug
+                            or (len(o_slug) >= 4 and o_slug in t_slug)
+                            or (len(o_base) >= 4 and o_base in t_slug)
+                        ):
+                            subrank -= 0.05
         score = (tier, source_rank, subrank)
         prev_global = global_best.get(target_id)
         if prev_global is not None and score >= prev_global[0]:
@@ -1981,6 +1988,7 @@ def scan_epg_source(
                         epg_countries = [detected_cc] if detected_cc else list(default_countries)
                         primary_epg_cc = epg_countries[0] if epg_countries else ""
                         country_rank = COUNTRY_PRIORITY.get(primary_epg_cc, 5)
+                        epg_slug = "" if is_provider else normalize_id_slug(orig_id, country=primary_epg_cc)
 
                         display_names = [
                             dn.text.strip() for dn in elem.findall("display-name")
@@ -2007,14 +2015,14 @@ def scan_epg_source(
                             for dn in display_names:
                                 for sig in make_all_signatures(dn, expected_country=primary_epg_cc, allow_space_prefix=False):
                                     norm = sig[0]
-                                    if not norm or norm.isdigit():
+                                    if not norm:
                                         continue
                                     for cc in epg_countries:
                                         if (cc, norm) in m3u_by_country_name:
                                             for t_id in m3u_by_country_name[(cc, norm)]:
                                                 if t_id not in reserved_targets:
                                                     add_cand(t_id, 5, 0.2, orig_id)
-                                    if norm in m3u_by_name_nocountry and len(norm) >= 4:
+                                    if norm in m3u_by_name_nocountry and len(norm) >= 4 and not norm.isdigit():
                                         for t_id in m3u_by_name_nocountry[norm]:
                                             if t_id not in reserved_targets:
                                                 add_cand(t_id, 5, 0.4, orig_id)
@@ -2023,19 +2031,18 @@ def scan_epg_source(
                             if not orig_id_lower.isdigit() and orig_id_lower in m3u_by_id_exact:
                                 for t_id in m3u_by_id_exact[orig_id_lower]:
                                     if t_id not in reserved_targets:
-                                        add_cand(t_id, 2, 0.0, orig_id)
+                                        add_cand(t_id, 2, 0.0, orig_id, epg_slug)
 
-                            epg_slug = normalize_id_slug(orig_id, country=primary_epg_cc)
                             if epg_slug:
                                 for c_idx, cc in enumerate(epg_countries):
                                     if (cc, epg_slug) in m3u_by_country_slug:
                                         for t_id in m3u_by_country_slug[(cc, epg_slug)]:
                                             if t_id not in reserved_targets:
-                                                add_cand(t_id, 2, 0.1 + c_idx * 0.05, orig_id)
+                                                add_cand(t_id, 2, 0.1 + c_idx * 0.05, orig_id, epg_slug)
                                     if (cc, epg_slug) in m3u_by_country_slug_alt:
                                         for t_id in m3u_by_country_slug_alt[(cc, epg_slug)]:
                                             if t_id not in reserved_targets:
-                                                add_cand(t_id, 4, 0.0 + c_idx * 0.05, orig_id)
+                                                add_cand(t_id, 4, 0.0 + c_idx * 0.05, orig_id, epg_slug)
 
                             # Taso 3: USA:n paikallis-TV:n FCC-kutsumerkkihaku (estää AM/FM-radiot)
                             if "us" in epg_countries and m3u_by_us_callsign:
@@ -2065,12 +2072,12 @@ def scan_epg_source(
                                         if (cs, sub) in m3u_by_us_callsign:
                                             for t_id in m3u_by_us_callsign[(cs, sub)]:
                                                 if t_id not in reserved_targets:
-                                                    add_cand(t_id, 3, base_sr, orig_id)
+                                                    add_cand(t_id, 3, base_sr, orig_id, epg_slug)
                                         for nm in net_matches:
                                             if (cs, nm) in m3u_by_us_callsign_net:
                                                 for t_id in m3u_by_us_callsign_net[(cs, nm)]:
                                                     if t_id not in reserved_targets:
-                                                        add_cand(t_id, 3, base_sr + 0.2, orig_id)
+                                                        add_cand(t_id, 3, base_sr + 0.2, orig_id, epg_slug)
 
                             raw_names = list(display_names)
                             if not orig_id_lower.isdigit():
@@ -2083,7 +2090,7 @@ def scan_epg_source(
                                 for norm, core_norm, core_tokens, digit_sig, has_plus in make_all_signatures(
                                     dn, expected_country=primary_epg_cc, allow_space_prefix=False
                                 ):
-                                    if not norm or norm.isdigit():
+                                    if not norm:
                                         continue
 
                                     for c_idx, cc in enumerate(epg_countries):
@@ -2091,36 +2098,38 @@ def scan_epg_source(
                                         if (cc, norm) in m3u_by_country_name:
                                             for t_id in m3u_by_country_name[(cc, norm)]:
                                                 if t_id not in reserved_targets:
-                                                    add_cand(t_id, 3, sr_off, orig_id)
+                                                    add_cand(t_id, 3, sr_off, orig_id, epg_slug)
 
                                         if (cc, norm) in m3u_by_country_name_alt:
                                             for t_id in m3u_by_country_name_alt[(cc, norm)]:
                                                 if t_id not in reserved_targets:
-                                                    add_cand(t_id, 4, 0.1 + sr_off, orig_id)
+                                                    add_cand(t_id, 4, 0.1 + sr_off, orig_id, epg_slug)
 
-                                        if cc in CIS_PHONETIC_COUNTRIES:
-                                            pf = phonetic_fold_cis(norm)
-                                            if pf and (cc, pf) in m3u_by_cis_phonetic:
-                                                for t_id in m3u_by_cis_phonetic[(cc, pf)]:
+                                        if not norm.isdigit():
+                                            if cc in CIS_PHONETIC_COUNTRIES:
+                                                pf = phonetic_fold_cis(norm)
+                                                if pf and (cc, pf) in m3u_by_cis_phonetic:
+                                                    for t_id in m3u_by_cis_phonetic[(cc, pf)]:
+                                                        if t_id not in reserved_targets:
+                                                            add_cand(t_id, 4, 0.25 + sr_off, orig_id, epg_slug)
+
+                                            if (cc, norm) in m3u_by_fallback_country_name:
+                                                for t_id in m3u_by_fallback_country_name[(cc, norm)]:
                                                     if t_id not in reserved_targets:
-                                                        add_cand(t_id, 4, 0.25 + sr_off, orig_id)
+                                                        add_cand(t_id, 4, 0.5 + sr_off, orig_id, epg_slug)
 
-                                        if (cc, norm) in m3u_by_fallback_country_name:
-                                            for t_id in m3u_by_fallback_country_name[(cc, norm)]:
+                                    if not norm.isdigit():
+                                        if norm in m3u_by_name_nocountry and (len(norm) >= 4 or norm.startswith("247")):
+                                            for t_id in m3u_by_name_nocountry[norm]:
                                                 if t_id not in reserved_targets:
-                                                    add_cand(t_id, 4, 0.5 + sr_off, orig_id)
+                                                    add_cand(t_id, 8, float(country_rank), orig_id, epg_slug)
 
-                                    if norm in m3u_by_name_nocountry and (len(norm) >= 4 or norm.startswith("247")):
-                                        for t_id in m3u_by_name_nocountry[norm]:
-                                            if t_id not in reserved_targets:
-                                                add_cand(t_id, 8, float(country_rank), orig_id)
+                                        if norm in m3u_by_global_exact:
+                                            for t_id in m3u_by_global_exact[norm]:
+                                                if t_id not in reserved_targets:
+                                                    add_cand(t_id, 8, float(country_rank) + 0.5, orig_id, epg_slug)
 
-                                    if norm in m3u_by_global_exact:
-                                        for t_id in m3u_by_global_exact[norm]:
-                                            if t_id not in reserved_targets:
-                                                add_cand(t_id, 8, float(country_rank) + 0.5, orig_id)
-
-                                    if core_norm and epg_countries:
+                                    if core_norm and not core_norm.isdigit() and epg_countries:
                                         sig_tuple = (core_norm, core_tokens, digit_sig, has_plus)
                                         if sig_tuple not in fuzzy_sigs:
                                             fuzzy_sigs.append(sig_tuple)
